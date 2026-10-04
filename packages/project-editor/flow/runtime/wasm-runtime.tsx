@@ -506,6 +506,19 @@ export class WasmRuntime extends RemoteRuntime {
             return;
         }
 
+        // IWILLTBEST: interpreter-mode changeScreen — switch the selected
+        // page; the viewer-runtime autorun performs the animated load
+        if (workerToRenderMessage.lvglSelectPage) {
+            const pageIndex = workerToRenderMessage.lvglSelectPage.pageIndex;
+            const page = this.lgvlPageRuntime?.pages[pageIndex];
+            if (page) {
+                runInAction(() => {
+                    this.selectedPage = page;
+                });
+            }
+            return;
+        }
+
         this.onWorkerMessageAsync(workerToRenderMessage);
 
         return undefined;

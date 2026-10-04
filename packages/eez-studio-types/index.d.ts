@@ -413,6 +413,10 @@ export interface WorkerToRenderMessage {
         eventCode: number;
         event: number;
     };
+
+    lvglSelectPage?: {
+        pageIndex: number;
+    };
 }
 
 interface IField {

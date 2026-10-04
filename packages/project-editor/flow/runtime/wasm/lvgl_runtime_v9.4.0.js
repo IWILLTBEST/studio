@@ -5558,31 +5558,32 @@ function checkIncomingModuleAPI() {
   ignoredModuleProp('wasmBinary');
 }
 var ASM_CONSTS = {
-  1205992: ($0) => { startToDebuggerMessage($0); },  
- 1206024: ($0, $1, $2) => { writeDebuggerBuffer($0, new Uint8Array(Module.HEAPU8.buffer, $1, $2)); },  
- 1206099: ($0, $1, $2) => { writeDebuggerBuffer($0, new Uint8Array(Module.HEAPU8.buffer, $1, $2)); },  
- 1206174: ($0) => { finishToDebuggerMessage($0); },  
- 1206207: ($0, $1) => { lvglCreateScreen($0, $1); },  
- 1206237: ($0, $1) => { lvglDeleteScreen($0, $1); },  
- 1206267: ($0) => { lvglScreenTick($0); },  
- 1206291: ($0, $1, $2, $3) => { lvglOnEventHandler($0, $1, $2, $3); },  
- 1206331: ($0, $1) => { return getLvglScreenByName($0, UTF8ToString($1)); },  
- 1206385: ($0, $1) => { return getLvglObjectByName($0, UTF8ToString($1)); },  
- 1206439: ($0, $1) => { return getLvglGroupByName($0, UTF8ToString($1)); },  
- 1206492: ($0, $1) => { return getLvglStyleByName($0, UTF8ToString($1)); },  
- 1206545: ($0, $1) => { return getLvglImageByName($0, UTF8ToString($1)); },  
- 1206598: ($0, $1) => { return getLvglFontByName($0, UTF8ToString($1)); },  
- 1206650: ($0, $1) => { return getLvglObjectNameFromIndex($0, $1); },  
- 1206697: ($0, $1, $2) => { lvglObjAddStyle($0, $1, $2); },  
- 1206730: ($0, $1, $2) => { lvglObjRemoveStyle($0, $1, $2); },  
- 1206766: ($0, $1) => { lvglSetColorTheme($0, UTF8ToString($1)); },  
- 1206811: ($0, $1, $2, $3, $4, $5) => { return eez_mqtt_init($0, UTF8ToString($1), UTF8ToString($2), $3, UTF8ToString($4), UTF8ToString($5)); },  
- 1206917: ($0, $1) => { return eez_mqtt_deinit($0, $1); },  
- 1206953: ($0, $1) => { return eez_mqtt_connect($0, $1); },  
- 1206990: ($0, $1) => { return eez_mqtt_disconnect($0, $1); },  
- 1207030: ($0, $1, $2) => { return eez_mqtt_subscribe($0, $1, UTF8ToString($2)); },  
- 1207087: ($0, $1, $2) => { return eez_mqtt_unsubscribe($0, $1, UTF8ToString($2)); },  
- 1207146: ($0, $1, $2, $3) => { return eez_mqtt_publish($0, $1, UTF8ToString($2), UTF8ToString($3)); }
+  1206588: ($0) => { startToDebuggerMessage($0); },  
+ 1206620: ($0, $1, $2) => { writeDebuggerBuffer($0, new Uint8Array(Module.HEAPU8.buffer, $1, $2)); },  
+ 1206695: ($0, $1, $2) => { writeDebuggerBuffer($0, new Uint8Array(Module.HEAPU8.buffer, $1, $2)); },  
+ 1206770: ($0) => { finishToDebuggerMessage($0); },  
+ 1206803: ($0, $1) => { lvglCreateScreen($0, $1); lvglSelectPage($0, $1); },  
+ 1206857: ($0, $1) => { lvglCreateScreen($0, $1); },  
+ 1206887: ($0, $1) => { lvglDeleteScreen($0, $1); },  
+ 1206917: ($0) => { lvglScreenTick($0); },  
+ 1206941: ($0, $1, $2, $3) => { console.error("[JS-EVT] obj=" + $1 + " code=" + $2); lvglOnEventHandler($0, $1, $2, $3); },  
+ 1207034: ($0, $1) => { return getLvglScreenByName($0, UTF8ToString($1)); },  
+ 1207088: ($0, $1) => { return getLvglObjectByName($0, UTF8ToString($1)); },  
+ 1207142: ($0, $1) => { return getLvglGroupByName($0, UTF8ToString($1)); },  
+ 1207195: ($0, $1) => { return getLvglStyleByName($0, UTF8ToString($1)); },  
+ 1207248: ($0, $1) => { return getLvglImageByName($0, UTF8ToString($1)); },  
+ 1207301: ($0, $1) => { return getLvglFontByName($0, UTF8ToString($1)); },  
+ 1207353: ($0, $1) => { return getLvglObjectNameFromIndex($0, $1); },  
+ 1207400: ($0, $1, $2) => { lvglObjAddStyle($0, $1, $2); },  
+ 1207433: ($0, $1, $2) => { lvglObjRemoveStyle($0, $1, $2); },  
+ 1207469: ($0, $1) => { lvglSetColorTheme($0, UTF8ToString($1)); },  
+ 1207514: ($0, $1, $2, $3, $4, $5) => { return eez_mqtt_init($0, UTF8ToString($1), UTF8ToString($2), $3, UTF8ToString($4), UTF8ToString($5)); },  
+ 1207620: ($0, $1) => { return eez_mqtt_deinit($0, $1); },  
+ 1207656: ($0, $1) => { return eez_mqtt_connect($0, $1); },  
+ 1207693: ($0, $1) => { return eez_mqtt_disconnect($0, $1); },  
+ 1207733: ($0, $1, $2) => { return eez_mqtt_subscribe($0, $1, UTF8ToString($2)); },  
+ 1207790: ($0, $1, $2) => { return eez_mqtt_unsubscribe($0, $1, UTF8ToString($2)); },  
+ 1207849: ($0, $1, $2, $3) => { return eez_mqtt_publish($0, $1, UTF8ToString($2), UTF8ToString($3)); }
 };
 
 // Imports from the Wasm binary.
@@ -5610,6 +5611,7 @@ var _lv_palette_main = Module['_lv_palette_main'] = makeInvalidEarlyAccess('_lv_
 var _lv_theme_default_init = Module['_lv_theme_default_init'] = makeInvalidEarlyAccess('_lv_theme_default_init');
 var _lv_display_set_theme = Module['_lv_display_set_theme'] = makeInvalidEarlyAccess('_lv_display_set_theme');
 var _mainLoop = Module['_mainLoop'] = makeInvalidEarlyAccess('_mainLoop');
+var _fflush = makeInvalidEarlyAccess('_fflush');
 var _lv_tick_inc = Module['_lv_tick_inc'] = makeInvalidEarlyAccess('_lv_tick_inc');
 var _lv_timer_handler = Module['_lv_timer_handler'] = makeInvalidEarlyAccess('_lv_timer_handler');
 var _getSyncedBuffer = Module['_getSyncedBuffer'] = makeInvalidEarlyAccess('_getSyncedBuffer');
@@ -6853,7 +6855,6 @@ var _lv_iter_peek_advance = Module['_lv_iter_peek_advance'] = makeInvalidEarlyAc
 var _lv_iter_peek_reset = Module['_lv_iter_peek_reset'] = makeInvalidEarlyAccess('_lv_iter_peek_reset');
 var _lv_ll_chg_list = Module['_lv_ll_chg_list'] = makeInvalidEarlyAccess('_lv_ll_chg_list');
 var _lv_vsnprintf = Module['_lv_vsnprintf'] = makeInvalidEarlyAccess('_lv_vsnprintf');
-var _fflush = makeInvalidEarlyAccess('_fflush');
 var _lv_log = Module['_lv_log'] = makeInvalidEarlyAccess('_lv_log');
 var _lv_lru_create = Module['_lv_lru_create'] = makeInvalidEarlyAccess('_lv_lru_create');
 var _lv_lru_delete = Module['_lv_lru_delete'] = makeInvalidEarlyAccess('_lv_lru_delete');
@@ -7568,6 +7569,7 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['lv_theme_default_init'] != 'undefined', 'missing Wasm export: lv_theme_default_init');
   assert(typeof wasmExports['lv_display_set_theme'] != 'undefined', 'missing Wasm export: lv_display_set_theme');
   assert(typeof wasmExports['mainLoop'] != 'undefined', 'missing Wasm export: mainLoop');
+  assert(typeof wasmExports['fflush'] != 'undefined', 'missing Wasm export: fflush');
   assert(typeof wasmExports['lv_tick_inc'] != 'undefined', 'missing Wasm export: lv_tick_inc');
   assert(typeof wasmExports['lv_timer_handler'] != 'undefined', 'missing Wasm export: lv_timer_handler');
   assert(typeof wasmExports['getSyncedBuffer'] != 'undefined', 'missing Wasm export: getSyncedBuffer');
@@ -8811,7 +8813,6 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['lv_iter_peek_reset'] != 'undefined', 'missing Wasm export: lv_iter_peek_reset');
   assert(typeof wasmExports['lv_ll_chg_list'] != 'undefined', 'missing Wasm export: lv_ll_chg_list');
   assert(typeof wasmExports['lv_vsnprintf'] != 'undefined', 'missing Wasm export: lv_vsnprintf');
-  assert(typeof wasmExports['fflush'] != 'undefined', 'missing Wasm export: fflush');
   assert(typeof wasmExports['lv_log'] != 'undefined', 'missing Wasm export: lv_log');
   assert(typeof wasmExports['lv_lru_create'] != 'undefined', 'missing Wasm export: lv_lru_create');
   assert(typeof wasmExports['lv_lru_delete'] != 'undefined', 'missing Wasm export: lv_lru_delete');
@@ -9522,6 +9523,7 @@ function assignWasmExports(wasmExports) {
   _lv_theme_default_init = Module['_lv_theme_default_init'] = createExportWrapper('lv_theme_default_init', wasmExports['lv_theme_default_init'], 5);
   _lv_display_set_theme = Module['_lv_display_set_theme'] = createExportWrapper('lv_display_set_theme', wasmExports['lv_display_set_theme'], 2);
   _mainLoop = Module['_mainLoop'] = createExportWrapper('mainLoop', wasmExports['mainLoop'], 0);
+  _fflush = createExportWrapper('fflush', wasmExports['fflush'], 1);
   _lv_tick_inc = Module['_lv_tick_inc'] = createExportWrapper('lv_tick_inc', wasmExports['lv_tick_inc'], 1);
   _lv_timer_handler = Module['_lv_timer_handler'] = createExportWrapper('lv_timer_handler', wasmExports['lv_timer_handler'], 0);
   _getSyncedBuffer = Module['_getSyncedBuffer'] = createExportWrapper('getSyncedBuffer', wasmExports['getSyncedBuffer'], 0);
@@ -10765,7 +10767,6 @@ function assignWasmExports(wasmExports) {
   _lv_iter_peek_reset = Module['_lv_iter_peek_reset'] = createExportWrapper('lv_iter_peek_reset', wasmExports['lv_iter_peek_reset'], 1);
   _lv_ll_chg_list = Module['_lv_ll_chg_list'] = createExportWrapper('lv_ll_chg_list', wasmExports['lv_ll_chg_list'], 4);
   _lv_vsnprintf = Module['_lv_vsnprintf'] = createExportWrapper('lv_vsnprintf', wasmExports['lv_vsnprintf'], 4);
-  _fflush = createExportWrapper('fflush', wasmExports['fflush'], 1);
   _lv_log = Module['_lv_log'] = createExportWrapper('lv_log', wasmExports['lv_log'], 2);
   _lv_lru_create = Module['_lv_lru_create'] = createExportWrapper('lv_lru_create', wasmExports['lv_lru_create'], 4);
   _lv_lru_delete = Module['_lv_lru_delete'] = createExportWrapper('lv_lru_delete', wasmExports['lv_lru_delete'], 1);

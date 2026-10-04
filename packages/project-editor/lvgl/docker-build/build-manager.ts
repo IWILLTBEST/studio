@@ -28,7 +28,12 @@ import {
     cleanAll,
     abortBuild,
     resetAbort,
-    stopRunningContainers
+    stopRunningContainers,
+    detectLocalToolchain,
+    localSetupProject,
+    localBuildProject,
+    localExtractBuild,
+    LocalToolchain
 } from "./docker-build-lib";
 import { previewServer } from "./preview-server";
 import { dockerBuildState, LogType } from "./docker-build-state";
@@ -229,9 +234,21 @@ export class DockerBuildManager {
             });
 
             const dockerReady = await checkDocker(logFn);
+
+            // IWILLTBEST fork: Docker is optional — fall back to the local
+            // Emscripten toolchain (host emsdk + VS cmake/ninja) which drives
+            // the very same upstream simulator build.
+            let localToolchain: LocalToolchain | null = null;
             if (!dockerReady) {
-                throw new Error(
-                    "Docker is not available. Please install and start Docker Desktop."
+                localToolchain = await detectLocalToolchain(logFn);
+                if (!localToolchain) {
+                    throw new Error(
+                        "Docker is not available and no local Emscripten toolchain was found. Install Docker Desktop or set EMSDK_ROOT."
+                    );
+                }
+                logFn(
+                    "Docker not available — using LOCAL Emscripten build.",
+                    "info"
                 );
             }
 
@@ -273,52 +290,74 @@ export class DockerBuildManager {
             // Get build configuration
             const buildConfig = this.getBuildConfig();
 
-            // Check if we need a clean build first (because another project
-            // built and changed the shared Docker volume)
-            if (projectState.needsCleanBuild) {
+            if (localToolchain) {
+                // LOCAL path: setup + build + extract on the host
                 runInAction(() => {
-                    projectState.setBuilding("Cleaning build cache...");
+                    projectState.setBuilding("Setting up (local)...");
                 });
-
-                logFn("Another project has built since last build - performing clean build first...", "info");
-                await cleanBuild(buildConfig, logFn);
+                await localSetupProject(projectInfo, localToolchain, logFn);
 
                 if (dockerBuildState.isCancelled) return;
+
+                runInAction(() => {
+                    projectState.setBuilding("Building with local Emscripten...");
+                });
+                await localBuildProject(projectInfo, localToolchain, logFn);
+
+                if (dockerBuildState.isCancelled) return;
+
+                runInAction(() => {
+                    projectState.setBuilding("Extracting build files...");
+                });
+                await localExtractBuild(outputPath, projectInfo, logFn);
+            } else {
+                // Check if we need a clean build first (because another project
+                // built and changed the shared Docker volume)
+                if (projectState.needsCleanBuild) {
+                    runInAction(() => {
+                        projectState.setBuilding("Cleaning build cache...");
+                    });
+
+                    logFn("Another project has built since last build - performing clean build first...", "info");
+                    await cleanBuild(buildConfig, logFn);
+
+                    if (dockerBuildState.isCancelled) return;
+                }
+
+                // Setup Docker project
+                runInAction(() => {
+                    projectState.setBuilding("Setting up Docker environment...");
+                });
+
+                const setupResult = await setupProject(
+                    projectInfo,
+                    buildConfig,
+                    logFn
+                );
+
+                if (dockerBuildState.isCancelled) return;
+
+                // Build with Docker
+                runInAction(() => {
+                    projectState.setBuilding("Building with Emscripten...");
+                });
+
+                await buildProject(
+                    projectInfo,
+                    buildConfig,
+                    logFn,
+                    setupResult.skipEmcmakeCmake
+                );
+
+                if (dockerBuildState.isCancelled) return;
+
+                // Extract build output
+                runInAction(() => {
+                    projectState.setBuilding("Extracting build files...");
+                });
+
+                await extractBuild(outputPath, buildConfig, logFn);
             }
-
-            // Setup Docker project
-            runInAction(() => {
-                projectState.setBuilding("Setting up Docker environment...");
-            });
-
-            const setupResult = await setupProject(
-                projectInfo,
-                buildConfig,
-                logFn
-            );
-
-            if (dockerBuildState.isCancelled) return;
-
-            // Build with Docker
-            runInAction(() => {
-                projectState.setBuilding("Building with Emscripten...");
-            });
-
-            await buildProject(
-                projectInfo,
-                buildConfig,
-                logFn,
-                setupResult.skipEmcmakeCmake
-            );
-
-            if (dockerBuildState.isCancelled) return;
-
-            // Extract build output
-            runInAction(() => {
-                projectState.setBuilding("Extracting build files...");
-            });
-
-            await extractBuild(outputPath, buildConfig, logFn);
 
             if (dockerBuildState.isCancelled) return;
 

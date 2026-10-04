@@ -1650,6 +1650,7 @@ export class LVGLPageViewerRuntime extends LVGLPageRuntime {
     }
 
     override lvglOnEventHandler(obj: number, eventCode: number, event: number) {
+        console.error("[DISP] obj=" + obj + " code=" + eventCode + " reg=" + this.eventHandlers.length);
         for (const eventHandler of this.eventHandlers) {
             if (
                 eventHandler.obj == obj &&

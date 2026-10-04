@@ -2207,6 +2207,24 @@ registerAction({
 });
 
 registerAction({
+    // IWILLTBEST fork: move object on top of its siblings (Smart Animate
+    // diffs where layer order changes between states, e.g. card carousel)
+    id: 68,
+    name: "objMoveForeground",
+    group: "Widget - Position and Size",
+    properties: [
+        {
+            name: "object",
+            type: "widget",
+            helpText: "The object to move to foreground"
+        }
+    ],
+    defaults: {},
+    label: ([object]) => <>{object} to foreground</>,
+    helpText: "Move the object on top of its siblings"
+});
+
+registerAction({
     id: 46,
     name: "animImageAngle",
     group: "Animation",

@@ -679,6 +679,20 @@ function lvglOnEventHandler(
     });
 }
 
+// IWILLTBEST: interpreter-mode changeScreen — ask the renderer to switch
+// the selected page (the viewer-runtime autorun then performs the
+// animated lv_screen_load_anim)
+function lvglSelectPage(wasmModuleId: number, pageIndex: number) {
+    const WasmFlowRuntime = getWasmFlowRuntime(wasmModuleId);
+    if (!WasmFlowRuntime) {
+        return;
+    }
+
+    WasmFlowRuntime.postWorkerToRendererMessage({
+        lvglSelectPage: { pageIndex }
+    });
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 
 (global as any).startToDebuggerMessage = startToDebuggerMessage;
@@ -720,6 +734,7 @@ function lvglOnEventHandler(
 (global as any).lvglDeleteScreen = lvglDeleteScreen;
 (global as any).lvglScreenTick = lvglScreenTick;
 (global as any).lvglOnEventHandler = lvglOnEventHandler;
+(global as any).lvglSelectPage = lvglSelectPage;
 
 ////////////////////////////////////////////////////////////////////////////////
 

@@ -1671,6 +1671,9 @@ export class LVGLWidget extends Widget {
                             }
 
                             if (componentIndex != undefined && outputIndex != undefined) {
+                                console.error(
+                                    "[FLOW] handler=" + eventHandler.eventName + " comp=" + componentIndex + " out=" + outputIndex
+                                );
                                 if (code.lvglBuild) {
                                     code.lvglBuild.line(`e->user_data = (void *)${eventHandler.userData};`);
                                 } else {

@@ -169,6 +169,10 @@ export class PreviewServer {
             return;
         }
 
+        // IWILLTBEST fork: never cache build artifacts — a stale index.wasm
+        // silently keeps the previous build alive across F7 rebuilds
+        res.setHeader("Cache-Control", "no-store, must-revalidate");
+
         // Check if file exists
         fs.stat(filePath, (err, stats) => {
             if (err || !stats.isFile()) {

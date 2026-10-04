@@ -1395,3 +1395,422 @@ export async function cleanAll(
         "success"
     );
 }
+
+//////////////////////////////////////////////////////////////////////////////
+// IWILLTBEST fork: LOCAL Emscripten fallback (no Docker).
+// Docker Desktop is optional — when it is unavailable we drive the very same
+// upstream build (lvgl-simulator-for-studio-docker-build: versions/<v>/
+// CMakeLists.txt + main.c + lvgl) with the host emsdk + VS cmake/ninja.
+// The project's exported C lands in <projectDir>/.docker-build-work and is
+// compiled to the same index.html/js/wasm the Docker path produces.
+//////////////////////////////////////////////////////////////////////////////
+
+export interface LocalToolchain {
+    emccDir: string; // dir containing emcc(.exe)
+    cmake: string;
+    ninja: string;
+    freetypeLibDir: string; // dir containing libfreetype built for wasm
+    freetypeIncludeDir: string;
+}
+
+const SIM_REPO_URL =
+    "https://github.com/eez-open/lvgl-simulator-for-studio-docker-build";
+
+function quoteWindowsPath(p: string): string {
+    // runCommand spawns through a shell: paths with spaces must be quoted
+    return p.includes(" ") && !p.startsWith('"') ? '"' + p + '"' : p;
+}
+
+function firstExisting(paths: (string | undefined)[]): string | undefined {
+    return paths.find(p => !!p && fs.existsSync(p));
+}
+
+export async function detectLocalToolchain(
+    log: LogFunction
+): Promise<LocalToolchain | null> {
+    const emsdkRoot = process.env.EMSDK_ROOT || "E:/eez_studio_project/emsdk-main";
+    const emccDir = firstExisting([
+        process.env.EEZ_SIM_EMCC_DIR,
+        path.join(emsdkRoot, "upstream", "emscripten")
+    ]);
+    if (!emccDir) {
+        log("Local Emscripten not found (set EMSDK_ROOT).", "info");
+        return null;
+    }
+
+    const vsCmake =
+        "C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake";
+    const cmake = firstExisting([
+        process.env.EEZ_SIM_CMAKE,
+        path.join(vsCmake, "CMake", "bin", "cmake.exe")
+    ]);
+    const ninja = firstExisting([
+        process.env.EEZ_SIM_NINJA,
+        path.join(vsCmake, "Ninja", "ninja.exe")
+    ]);
+    if (!cmake || !ninja) {
+        log(
+            "Local cmake/ninja not found (set EEZ_SIM_CMAKE/EEZ_SIM_NINJA).",
+            "info"
+        );
+        return null;
+    }
+
+    const ftRoot =
+        process.env.EEZ_SIM_FREETYPE || "E:/eez_studio_project/freetype-2.14.1";
+    const freetypeLibDir = firstExisting([
+        path.join(ftRoot, "build3"),
+        path.join(ftRoot, "build")
+    ]);
+    const freetypeIncludeDir = firstExisting([path.join(ftRoot, "include")]);
+    if (!freetypeLibDir || !freetypeIncludeDir) {
+        log("Local FreeType (wasm) not found (set EEZ_SIM_FREETYPE).", "info");
+        return null;
+    }
+
+    log("Local toolchain: emcc=" + emccDir, "info");
+    return { emccDir, cmake, ninja, freetypeLibDir, freetypeIncludeDir };
+}
+
+function localWorkDir(projectInfo: ProjectInfo): string {
+    return path.join(projectInfo.projectDir, ".docker-build-work");
+}
+
+async function cloneSimRepoOnce(
+    workDir: string,
+    lvglVersion: string,
+    log: LogFunction
+): Promise<void> {
+    if (fs.existsSync(path.join(workDir, "build.sh"))) {
+        // already cloned — make sure the right lvgl tag is checked out.
+        // (a lvgl/.git *file* is a submodule pointer copied from elsewhere —
+        // not a usable repo, skip tag operations in that case)
+        const lvglGit = path.join(workDir, "lvgl", ".git");
+        const usableGit =
+            fs.existsSync(lvglGit) && fs.statSync(lvglGit).isDirectory();
+        if (usableGit) {
+            await runCommand(
+                "git",
+                ["fetch", "--depth", "1", "origin", "v" + lvglVersion],
+                path.join(workDir, "lvgl"),
+                undefined,
+                log,
+                true
+            ).catch(() => undefined);
+            await runCommand(
+                "git",
+                ["checkout", "v" + lvglVersion],
+                path.join(workDir, "lvgl"),
+                undefined,
+                log,
+                true
+            ).catch(() => undefined);
+        }
+        return;
+    }
+
+    fs.mkdirSync(workDir, { recursive: true });
+    log("First-time setup: cloning simulator repository (shallow)...", "info");
+    const tryClone = async (extraArgs: string[]) =>
+        (
+            await runCommand(
+                "git",
+                [...extraArgs, "clone", "--depth", "1", SIM_REPO_URL, "."],
+                workDir,
+                undefined,
+                log
+            )
+        ).success;
+
+    let ok = await tryClone([]);
+    if (!ok) {
+        log("Direct clone failed, retrying via local proxy...", "info");
+        ok = await tryClone([
+            "-c",
+            "http.proxy=http://127.0.0.1:59918",
+            "-c",
+            "https.proxy=http://127.0.0.1:59918"
+        ]);
+    }
+    if (!ok) {
+        throw new Error("Failed to clone the simulator repository");
+    }
+
+    // lvgl submodule (shallow). lv_drivers is only needed for LVGL < 9.
+    log("Fetching LVGL submodule (shallow)...", "info");
+    await runCommand(
+        "git",
+        ["submodule", "update", "--init", "--depth", "1", "lvgl"],
+        workDir,
+        undefined,
+        log
+    );
+    await runCommand(
+        "git",
+        ["fetch", "--depth", "1", "origin", "v" + lvglVersion],
+        path.join(workDir, "lvgl"),
+        undefined,
+        log,
+        true
+    ).catch(() => undefined);
+    await runCommand(
+        "git",
+        ["checkout", "v" + lvglVersion],
+        path.join(workDir, "lvgl"),
+        undefined,
+        log,
+        true
+    ).catch(() => undefined);
+}
+
+function copyDirSync(src: string, dst: string) {
+    fs.mkdirSync(dst, { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+        const s = path.join(src, entry.name);
+        const d = path.join(dst, entry.name);
+        if (entry.isDirectory()) {
+            copyDirSync(s, d);
+        } else {
+            fs.copyFileSync(s, d);
+        }
+    }
+}
+
+function patchLocalCMakeLists(
+    workDir: string,
+    toolchain: LocalToolchain,
+    withWrap: boolean
+) {
+    const p = path.join(workDir, "CMakeLists.txt");
+    let s = fs.readFileSync(p, "utf8");
+    s = s.replace(
+        "-L/opt/freetype-2.14.1/build -lfreetype",
+        "-L" + toolchain.freetypeLibDir.replace(/\\/g, "/") + " -lfreetype"
+    );
+    s = s.replace(
+        "/opt/freetype-2.14.1/include",
+        toolchain.freetypeIncludeDir.replace(/\\/g, "/")
+    );
+    // An -O link pulls in wasm-opt which some unpacked emsdk layouts cannot
+    // resolve (bin\bin path); keep the link unoptimized — compile stays -O2.
+    s = s.replace(
+        'set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -O2 -s INITIAL_MEMORY',
+        'set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -s INITIAL_MEMORY'
+    );
+    if (withWrap && !s.includes("--wrap=ui_init")) {
+        s = s.replace(
+            'set_target_properties(index PROPERTIES LINK_FLAGS "--shell-file ${PROJECT_SOURCE_DIR}/index.html")',
+            'set_target_properties(index PROPERTIES LINK_FLAGS "--shell-file ${PROJECT_SOURCE_DIR}/index.html --wrap=ui_init")'
+        );
+    }
+    fs.writeFileSync(p, s, "utf8");
+}
+
+export async function localSetupProject(
+    projectInfo: ProjectInfo,
+    toolchain: LocalToolchain,
+    log: LogFunction
+): Promise<void> {
+    const startTime = Date.now();
+    log("=== Step 1/3: Setup (local) ===");
+
+    const workDir = localWorkDir(projectInfo);
+    await cloneSimRepoOnce(workDir, projectInfo.lvglVersion, log);
+
+    // version harness files (CMakeLists.txt / lv_conf.h / main.c)
+    const versionDir = path.join(workDir, "versions", projectInfo.lvglVersion);
+    if (!fs.existsSync(versionDir)) {
+        throw new Error(
+            "Simulator harness for LVGL " +
+                projectInfo.lvglVersion +
+                " not found"
+        );
+    }
+    for (const f of ["CMakeLists.txt", "lv_conf.h", "main.c"]) {
+        fs.copyFileSync(path.join(versionDir, f), path.join(workDir, f));
+    }
+
+    // project sources
+    const srcDir = path.join(workDir, "src");
+    fs.rmSync(srcDir, { recursive: true, force: true });
+    copyDirSync(projectInfo.uiDir, srcDir);
+
+    // figma2eez no-flow interactions: <stem>_interactions.c/.h next to the
+    // project file — compiled in via the GLOB'd src dir + link-time wrap
+    let withWrap = false;
+    const interactionsC = fs
+        .readdirSync(projectInfo.projectDir)
+        .find(f => /^.+_interactions\.c$/.test(f));
+    if (interactionsC) {
+        const interactionsH = interactionsC.replace(/\.c$/, ".h");
+        fs.copyFileSync(
+            path.join(projectInfo.projectDir, interactionsC),
+            path.join(srcDir, interactionsC)
+        );
+        if (fs.existsSync(path.join(projectInfo.projectDir, interactionsH))) {
+            fs.copyFileSync(
+                path.join(projectInfo.projectDir, interactionsH),
+                path.join(srcDir, interactionsH)
+            );
+        }
+        const stem = interactionsC.replace(/_interactions\.c$/, "");
+        fs.writeFileSync(
+            path.join(srcDir, "eez_sim_interactions_wrap.c"),
+            "/* figma2eez no-flow interactions injection (link-time wrap) */\n" +
+                '#include "' + interactionsH + '"\n\n' +
+                "void __real_ui_init(void);\n" +
+                "void __wrap_ui_init(void) {\n" +
+                "    __real_ui_init();\n" +
+                "    " + stem + "_interactions_init();\n" +
+                "}\n",
+            "utf8"
+        );
+        withWrap = true;
+        log("Interactions wired: " + interactionsC + " (--wrap=ui_init)", "success");
+    }
+
+    patchLocalCMakeLists(workDir, toolchain, withWrap);
+
+    // Display dimensions must survive every reconfigure — inject them as
+    // explicit definitions instead of relying on env vars crossing the shell
+    const cmPath = path.join(workDir, "CMakeLists.txt");
+    let cm = fs.readFileSync(cmPath, "utf8");
+    const NL = String.fromCharCode(10);
+    const dimDefs =
+        "add_definitions(-DDISPLAY_WIDTH=" +
+        projectInfo.displayWidth +
+        ")" + NL + "add_definitions(-DDISPLAY_HEIGHT=" +
+        projectInfo.displayHeight +
+        ")" + NL;
+    if (!cm.includes("-DDISPLAY_WIDTH=" + projectInfo.displayWidth)) {
+        cm = cm.replace(
+            /add_definitions\(-DEEZ_LVGL_SIMULATOR\)/,
+            "add_definitions(-DEEZ_LVGL_SIMULATOR)" + NL +
+            dimDefs
+        );
+    }
+    // canvas CSS scale: fit the (possibly tiny) display into the window
+    cm += NL + "# figma2eez: scale canvas to window";
+    cm = cm.replace(
+        /set_target_properties\(index PROPERTIES LINK_FLAGS "([^"]*)"\)/,
+        (m0, flags) =>
+            'set_target_properties(index PROPERTIES LINK_FLAGS "' +
+            flags +
+            ' --post-js=' +
+            (workDir + "/canvas_fit.js").replace(/\\/g, "/") +
+            '")'
+    );
+    fs.writeFileSync(cmPath, cm, "utf8");
+    fs.writeFileSync(
+        path.join(workDir, "canvas_fit.js"),
+        "// figma2eez: keep canvas CSS size proportional to the SDL-set size" + NL +
+            "(function() {" + NL +
+            "  var apply = function() {" + NL +
+            "    var c = document.getElementById('canvas');" + NL +
+            "    if (!c || !c.width) return;" + NL +
+            "    var availW = window.innerWidth - 8, availH = window.innerHeight - 8;" + NL +
+            "    var sc = Math.min(availW / c.width, availH / c.height);" + NL +
+            "    if (sc > 0 && sc < 50) {" + NL +
+            "      c.style.width = Math.round(c.width * sc) + 'px';" + NL +
+            "      c.style.height = Math.round(c.height * sc) + 'px';" + NL +
+            "      c.style.imageRendering = 'pixelated';" + NL +
+            "    }" + NL +
+            "  };" + NL +
+            "  setInterval(apply, 300);" + NL +
+            "  window.addEventListener('resize', apply);" + NL +
+            "})();" + NL,
+        "utf8"
+    );
+
+    const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+    log("Setup completed in " + duration + "s", "success");
+}
+
+export async function localBuildProject(
+    projectInfo: ProjectInfo,
+    toolchain: LocalToolchain,
+    log: LogFunction
+): Promise<void> {
+    const startTime = Date.now();
+    log("=== Step 2/3: Build (local Emscripten) ===");
+
+    const workDir = localWorkDir(projectInfo);
+    const buildDir = path.join(workDir, "build");
+    fs.mkdirSync(buildDir, { recursive: true });
+
+    const env: Record<string, string> = {
+        DISPLAY_WIDTH: String(projectInfo.displayWidth),
+        DISPLAY_HEIGHT: String(projectInfo.displayHeight),
+        PATH: toolchain.emccDir + path.delimiter + (process.env.PATH || "")
+    };
+    if (projectInfo.encoderGroup) {
+        env.ENCODER_GROUP = projectInfo.encoderGroup;
+    }
+    if (projectInfo.keyboardGroup) {
+        env.KEYBOARD_GROUP = projectInfo.keyboardGroup;
+    }
+
+    const toolchainFile = path.join(
+        toolchain.emccDir,
+        "cmake",
+        "Modules",
+        "Platform",
+        "Emscripten.cmake"
+    );
+    const result = await runCommand(
+        quoteWindowsPath(toolchain.cmake),
+        [
+            "..",
+            "-G",
+            "Ninja",
+            '-DCMAKE_TOOLCHAIN_FILE="' + toolchainFile + '"',
+            '-DCMAKE_MAKE_PROGRAM="' + toolchain.ninja + '"'
+        ],
+        buildDir,
+        env,
+        log
+    );
+    if (!result.success) {
+        throw new Error("Local cmake configure failed");
+    }
+
+    const buildResult = await runCommand(
+        quoteWindowsPath(toolchain.ninja),
+        [],
+        buildDir,
+        env,
+        log
+    );
+    if (!buildResult.success) {
+        throw new Error("Local build failed");
+    }
+
+    const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+    log("Build completed in " + duration + "s", "success");
+}
+
+export async function localExtractBuild(
+    outputPath: string,
+    projectInfo: ProjectInfo,
+    log: LogFunction
+): Promise<void> {
+    const startTime = Date.now();
+    log("=== Step 3/3: Extract (local) ===");
+
+    const buildDir = path.join(localWorkDir(projectInfo), "build");
+    fs.rmSync(outputPath, { recursive: true, force: true });
+    fs.mkdirSync(outputPath, { recursive: true });
+
+    for (const f of ["index.html", "index.js", "index.wasm", "index.data"]) {
+        const src = path.join(buildDir, f);
+        if (fs.existsSync(src)) {
+            fs.copyFileSync(src, path.join(outputPath, f));
+        }
+    }
+    if (!fs.existsSync(path.join(outputPath, "index.html"))) {
+        throw new Error("Build output not found (index.html missing)");
+    }
+
+    const duration = ((Date.now() - startTime) / 1000).toFixed(1);
+    log("Extraction completed in " + duration + "s", "success");
+}

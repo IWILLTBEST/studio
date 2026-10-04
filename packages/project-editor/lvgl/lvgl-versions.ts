@@ -458,7 +458,8 @@ const versions = {
     "9.4.0": {
         ...version_9, 
         wasmFlowRuntime: "project-editor/flow/runtime/wasm/lvgl_runtime_v9.4.0.js",
-        LVGL_EVENTS: LVGL_EVENTS_V9_3_0,
+        // LVGL 9.4.0 enum added SINGLE/DOUBLE/TRIPLE_CLICKED (CLICKED 7->10, GESTURE 12->16)
+        LVGL_EVENTS: LVGL_EVENTS_V9_5_0,
         defaultFontBpp: 8
     },
     "9.5.0": {
