@@ -47,7 +47,8 @@ import {
     updateObjectByPath,
     writeIr,
     writeProjectJson,
-    writeVariable
+    writeVariable,
+    patchProjectJson
 } from "ai-agent/tools";
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -233,6 +234,17 @@ export async function executeBridgeTool(tool: string, args: any): Promise<any> {
                 ctx,
                 String(args.content ?? ""),
                 args.reload !== false
+            );
+        }
+
+        case "patch_project_json": {
+            // 服务端补丁（2026-10 从 eez-studio-mcp 客户端下沉）：
+            // mode=merge（RFC 7396，默认）/jsonpatch（RFC 6902），写回并 reload。
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return await patchProjectJson(
+                ctx,
+                args.mode === "jsonpatch" ? "jsonpatch" : "merge",
+                args.patch
             );
         }
 

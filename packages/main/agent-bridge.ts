@@ -1,5 +1,5 @@
 import http from "http";
-import { ipcMain } from "electron";
+import { ipcMain, app } from "electron";
 
 import { guid } from "eez-studio-shared/guid";
 import { findHomeWindow } from "main/home-window";
@@ -13,6 +13,14 @@ const PORT = 17620;
 const REQUEST_CHANNEL = "agent-tool-request";
 const RESULT_CHANNEL_PREFIX = "agent-tool-result/";
 const TIMEOUT_MS = 120000;
+
+// Bridge protocol generation. 1 = initial tool set; 2 = +full_simulator,
+// window_screenshot, patch_project_json (server-side patching) and a versioned
+// /health. Clients feature-gate on this (the eez-studio-mcp CLI does) but must
+// stay lenient: a missing protocol field means 1, never an error.
+// 中文：桥协议代际。客户端据此做能力门控（eez-studio-mcp CLI 会读），但必须宽容：
+// 缺失视为 1，不得报错。studio-extension/extension.js 侧同号维护。
+export const BRIDGE_PROTOCOL_VERSION = 2;
 
 let server: http.Server | undefined;
 
@@ -44,7 +52,13 @@ export function startAgentBridge() {
 
         if (req.method === "GET" && url.pathname === "/health") {
             res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: true }));
+            res.end(
+                JSON.stringify({
+                    ok: true,
+                    protocol: BRIDGE_PROTOCOL_VERSION,
+                    studio: app.getVersion()
+                })
+            );
             return;
         }
 

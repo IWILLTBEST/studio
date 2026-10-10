@@ -491,6 +491,179 @@ export async function writeProjectJson(
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// patch_project_json：服务端补丁（此前在 eez-studio-mcp 客户端本地实现，
+// 2026-10 下沉到桥，所有客户端共用同一份 RFC 6902/7396 语义）
+// 语义与客户端版逐条对齐：merge=null 删键/数组整体替换；jsonpatch 越界/缺键必错。
+
+/** Parse a JSON Pointer (RFC 6902) into unescaped tokens. 解析 JSON Pointer。 */
+function jsonPointerTokens(ptr: string): string[] {
+    if (ptr === "") return [];
+    if (!ptr.startsWith("/")) {
+        throw new Error(`Invalid JSON Pointer (must start with / or be empty): ${ptr}`);
+    }
+    return ptr
+        .slice(1)
+        .split("/")
+        .map(t => t.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+function walk(doc: any, tokens: string[]): [any, string] {
+    let cur = doc;
+    for (let i = 0; i < tokens.length - 1; i++) {
+        const t = tokens[i];
+        if (Array.isArray(cur)) cur = cur[parseInt(t, 10)];
+        else if (cur !== null && typeof cur === "object") cur = cur[t];
+        else throw new Error(`Path traverses a non-container: ${t}`);
+    }
+    return [cur, tokens[tokens.length - 1]];
+}
+
+function getAt(doc: any, tokens: string[]) {
+    if (tokens.length === 0) return doc;
+    const [parent, last] = walk(doc, tokens);
+    if (Array.isArray(parent)) {
+        const idx = parseInt(last, 10);
+        if (!(idx >= 0 && idx < parent.length)) throw new Error(`Index out of range: ${last}`);
+        return parent[idx];
+    }
+    if (parent === null || typeof parent !== "object") {
+        throw new Error(`Path traverses a non-container: ${last}`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(parent, last)) {
+        throw new Error(`Key not found: ${last}`);
+    }
+    return parent[last];
+}
+
+function removeAt(doc: any, tokens: string[]) {
+    const [parent, last] = walk(doc, tokens);
+    if (Array.isArray(parent)) parent.splice(parseInt(last, 10), 1);
+    else delete parent[last];
+}
+
+function addAt(doc: any, tokens: string[], value: any) {
+    if (tokens.length === 0) return value;
+    const [parent, last] = walk(doc, tokens);
+    if (Array.isArray(parent)) {
+        const idx = last === "-" ? parent.length : parseInt(last, 10);
+        parent.splice(idx, 0, value);
+    } else {
+        parent[last] = value;
+    }
+    return doc;
+}
+
+function jsonDeepEqual(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+    const aArr = Array.isArray(a);
+    const bArr = Array.isArray(b);
+    if (aArr !== bArr) return false;
+    if (aArr) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (!jsonDeepEqual(a[i], b[i])) return false;
+        return true;
+    }
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    for (const k of ka) {
+        if (!Object.prototype.hasOwnProperty.call(b, k) || !jsonDeepEqual(a[k], b[k])) return false;
+    }
+    return true;
+}
+
+function applyJsonPatch(doc: any, ops: any[]) {
+    if (!Array.isArray(ops)) {
+        throw new Error("patch in jsonpatch mode must be an array of operations");
+    }
+    for (const op of ops) {
+        if (op === null || typeof op !== "object") {
+            throw new Error("patch in jsonpatch mode must be an array of operations");
+        }
+        const kind = op.op;
+        const tokens = jsonPointerTokens(op.path || "");
+        if (kind === "add") {
+            doc = addAt(doc, tokens, structuredClone(op.value));
+        } else if (kind === "replace") {
+            getAt(doc, tokens); // throws if absent 不存在会抛错
+            doc = addAt(doc, tokens, structuredClone(op.value));
+        } else if (kind === "remove") {
+            removeAt(doc, tokens);
+        } else if (kind === "move" || kind === "copy") {
+            const srcTokens = jsonPointerTokens(op.from || "");
+            const value = structuredClone(getAt(doc, srcTokens));
+            if (kind === "move") removeAt(doc, srcTokens);
+            doc = addAt(doc, tokens, value);
+        } else if (kind === "test") {
+            if (!jsonDeepEqual(getAt(doc, tokens), op.value)) {
+                throw new Error(`test failed: ${op.path}`);
+            }
+        } else {
+            throw new Error(`Unknown op: ${kind}`);
+        }
+    }
+    return doc;
+}
+
+function applyMergePatch(target: any, patch: any) {
+    if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+        return structuredClone(patch);
+    }
+    if (target === null || typeof target !== "object" || Array.isArray(target)) {
+        target = {};
+    }
+    for (const [k, v] of Object.entries(patch)) {
+        if (v === null) delete target[k];
+        else target[k] = applyMergePatch(target[k], v);
+    }
+    return target;
+}
+
+/**
+ * Patch the current project's .eez-project JSON on disk, write it back and
+ * reload — the server-side twin of what the eez-studio-mcp clients used to do
+ * locally. mode: "merge" (RFC 7396, default) or "jsonpatch" (RFC 6902).
+ */
+export async function patchProjectJson(
+    ctx: ToolContext,
+    mode: string,
+    patch: any
+): Promise<any> {
+    const store: any = ctx.projectStore;
+    const filePath = store.filePath;
+    if (!filePath) {
+        throw new Error("当前没有打开的工程");
+    }
+    if (patch === undefined || patch === null) {
+        throw new Error("missing required argument: patch");
+    }
+
+    const doc = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+    let patched;
+    if (mode === "jsonpatch") {
+        patched = applyJsonPatch(doc, patch);
+    } else if (mode === "merge") {
+        if (typeof patch !== "object" || Array.isArray(patch)) {
+            throw new Error("patch in merge mode must be an object");
+        }
+        patched = applyMergePatch(doc, patch);
+    } else {
+        throw new Error(`Unknown mode: ${mode} (merge or jsonpatch)`);
+    }
+
+    const content = JSON.stringify(patched, null, 2);
+    const detail = await writeProjectJson(ctx, content, true);
+    return {
+        ok: true,
+        mode,
+        projectFile: filePath,
+        bytes: content.length,
+        detail
+    };
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // 多工程操控（枚举/切换/打开工程 tab；其余工具都作用于活动 tab）
 
 export function listProjects() {
