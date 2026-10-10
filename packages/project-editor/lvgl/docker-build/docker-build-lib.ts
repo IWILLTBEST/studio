@@ -1637,7 +1637,6 @@ export async function localSetupProject(
 
     // figma2eez no-flow interactions: <stem>_interactions.c/.h next to the
     // project file — compiled in via the GLOB'd src dir + link-time wrap
-    let withWrap = false;
     const interactionsC = fs
         .readdirSync(projectInfo.projectDir)
         .find(f => /^.+_interactions\.c$/.test(f));
@@ -1654,22 +1653,25 @@ export async function localSetupProject(
             );
         }
         const stem = interactionsC.replace(/_interactions\.c$/, "");
-        fs.writeFileSync(
-            path.join(srcDir, "eez_sim_interactions_wrap.c"),
-            "/* figma2eez no-flow interactions injection (link-time wrap) */\n" +
-                '#include "' + interactionsH + '"\n\n' +
-                "void __real_ui_init(void);\n" +
-                "void __wrap_ui_init(void) {\n" +
-                "    __real_ui_init();\n" +
-                "    " + stem + "_interactions_init();\n" +
-                "}\n",
-            "utf8"
-        );
-        withWrap = true;
-        log("Interactions wired: " + interactionsC + " (--wrap=ui_init)", "success");
+        // main.c 直调注入（--wrap 在 emsdk 4.0.20 的 wasm-ld 上崩溃、
+        // 6.x 上不稳定；直调是两条链都验证过的方案）
+        const mainCPath = path.join(workDir, "main.c");
+        let mainC = fs.readFileSync(mainCPath, "utf8");
+        if (!mainC.includes(stem + "_interactions_init")) {
+            mainC = mainC.replace(
+                "    ui_init();",
+                "    ui_init();\n" +
+                "    {\n" +
+                "        extern void " + stem + "_interactions_init(void);\n" +
+                "        " + stem + "_interactions_init();\n" +
+                "    }"
+            );
+            fs.writeFileSync(mainCPath, mainC, "utf8");
+        }
+        log("Interactions wired: " + interactionsC + " (main.c direct call)", "success");
     }
 
-    patchLocalCMakeLists(workDir, toolchain, withWrap);
+    patchLocalCMakeLists(workDir, toolchain, false);
 
     // Display dimensions must survive every reconfigure — inject them as
     // explicit definitions instead of relying on env vars crossing the shell
@@ -1796,8 +1798,21 @@ export async function localExtractBuild(
     log("=== Step 3/3: Extract (local) ===");
 
     const buildDir = path.join(localWorkDir(projectInfo), "build");
-    fs.rmSync(outputPath, { recursive: true, force: true });
+    // 目录可能被外部进程占用（预览服务器/杀毒扫描）——删目录失败时
+    // 退化为清空内容（index.* 每次全量覆盖，旧文件无残留风险）
+    try {
+        fs.rmSync(outputPath, { recursive: true, force: true });
+    } catch (err) {
+        // ignore
+    }
     fs.mkdirSync(outputPath, { recursive: true });
+    try {
+        for (const f of fs.readdirSync(outputPath)) {
+            fs.rmSync(path.join(outputPath, f), { force: true });
+        }
+    } catch (err) {
+        // ignore
+    }
 
     for (const f of ["index.html", "index.js", "index.wasm", "index.data"]) {
         const src = path.join(buildDir, f);
