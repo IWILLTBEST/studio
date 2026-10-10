@@ -1703,17 +1703,15 @@ export async function localSetupProject(
     fs.writeFileSync(cmPath, cm, "utf8");
     fs.writeFileSync(
         path.join(workDir, "canvas_fit.js"),
-        "// figma2eez: keep canvas CSS size proportional to the SDL-set size" + NL +
+        "// figma2eez: SDL reads mouse in CSS px relative to the canvas —" + NL +
+            "// CSS size MUST equal the attribute size (1:1) or hit-testing breaks" + NL +
             "(function() {" + NL +
             "  var apply = function() {" + NL +
             "    var c = document.getElementById('canvas');" + NL +
-            "    if (!c || !c.width) return;" + NL +
-            "    var availW = window.innerWidth - 8, availH = window.innerHeight - 8;" + NL +
-            "    var sc = Math.min(availW / c.width, availH / c.height);" + NL +
-            "    if (sc > 0 && sc < 50) {" + NL +
-            "      c.style.width = Math.round(c.width * sc) + 'px';" + NL +
-            "      c.style.height = Math.round(c.height * sc) + 'px';" + NL +
-            "      c.style.imageRendering = 'pixelated';" + NL +
+            "    if (!c) return;" + NL +
+            "    if (c.style.width !== c.width + 'px') {" + NL +
+            "      c.style.width = c.width + 'px';" + NL +
+            "      c.style.height = c.height + 'px';" + NL +
             "    }" + NL +
             "  };" + NL +
             "  setInterval(apply, 300);" + NL +

@@ -144,6 +144,33 @@ export async function executeBridgeTool(tool: string, args: any): Promise<any> {
             return await runBuild(ctx);
         }
 
+        // ---- F7 全真模拟器（Docker 或本地回退） ----
+        case "full_simulator": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            const { dockerBuildManager, dockerBuildState } = await import(
+                "project-editor/lvgl/docker-build"
+            );
+            const forceRebuild = args.forceRebuild === true;
+            const projectStore = (ctx as any).projectStore;
+            const projectPath = projectStore.filePath as string;
+            await dockerBuildManager.startFullSimulator(
+                projectStore,
+                forceRebuild
+            );
+            const state = dockerBuildState.getProjectState(projectPath);
+            return {
+                simulatorState: state.state,
+                error: state.errorMessage || undefined,
+                previewUrl: state.previewUrl || undefined,
+                logs: state.logs.slice(-12).map(l => {
+                    const ts2 = l.timestamp instanceof Date
+                        ? l.timestamp.toISOString().slice(11, 19)
+                        : String(l.timestamp);
+                    return ts2 + " " + l.message;
+                })
+            };
+        }
+
         // ---- 样式 / 主题 ----
         case "list_styles": {
             if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
