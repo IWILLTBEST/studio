@@ -231,6 +231,10 @@ export function isLVGLWidgetOutsideOfItsPageBounds(object: TreeObjectAdapter, fl
         return false;
     }
     const lvglWidget = object.object as LVGLWidget;
+    // Design-only reference frames are meant to live outside the page bounds.
+    if (lvglWidget.isDesignOnly) {
+        return false;
+    }
     const page = ProjectEditor.getPage(lvglWidget);
     if (page) {
         const pageObject = flowDocument.findObjectById(getId(page));

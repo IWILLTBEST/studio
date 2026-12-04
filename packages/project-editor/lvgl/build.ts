@@ -477,12 +477,118 @@ export class LVGLBuild extends Build {
         return this.project._store.lvglIdentifiers.styles;
     }
 
+    /**
+     * Assets referenced by widgets that actually reach the generated C.
+     *
+     * Reference frames (isDesignOnly) are editor-only, so images and fonts used
+     * exclusively by them must not be exported. The flag is inherited by the
+     * whole subtree.
+     */
+    get runtimeAssetUsage() {
+        // Cache only once the project list is populated; early calls (widget
+        // style discovery) happen before assets.projects is filled in.
+        const ready = !!(this.assets.projects && this.assets.projects.length);
+        if (ready && this._runtimeAssetUsage !== undefined) {
+            return this._runtimeAssetUsage;
+        }
+
+        const bitmaps = new Set<string>();
+        const fonts = new Set<string>();
+        let hasDesignOnly = false;
+
+        const walk = (widget: any, design: boolean) => {
+            if (!widget) return;
+            const isDesign = design || widget.isDesignOnly === true;
+            if (widget.isDesignOnly === true) {
+                hasDesignOnly = true;
+            }
+            if (isDesign) {
+                return;
+            }
+            if (widget.image) {
+                bitmaps.add(widget.image);
+            }
+            const definition =
+                widget.localStyles && widget.localStyles.definition;
+            const main = definition && definition.MAIN && definition.MAIN.DEFAULT;
+            if (main && main.text_font) {
+                fonts.add(main.text_font);
+            }
+            (widget.children || []).forEach((child: any) => walk(child, false));
+        };
+
+        // assets.projects is populated after LVGLBuild is constructed, so the
+        // first calls (style/name discovery) see it empty — treat that as
+        // "no design-only assets" and let later calls compute the real set.
+        for (const project of this.assets.projects || []) {
+            for (const page of project.pages) {
+                (page.components || []).forEach((component: any) =>
+                    walk(component, false)
+                );
+            }
+        }
+
+        const usage = { bitmaps, fonts, hasDesignOnly };
+        if (ready) {
+            this._runtimeAssetUsage = usage;
+        }
+        return usage;
+    }
+
+    _runtimeAssetUsage:
+        | { bitmaps: Set<string>; fonts: Set<string>; hasDesignOnly: boolean }
+        | undefined;
+
     get fonts() {
-        return this.project._store.lvglIdentifiers.fonts;
+        const all = this.project._store.lvglIdentifiers.fonts;
+        const usage = this.runtimeAssetUsage;
+        if (!usage.hasDesignOnly) {
+            return all;
+        }
+        // Only drop a font when it is referenced exclusively from design-only
+        // frames. Fonts that no widget references by name (template fonts,
+        // icon fonts resolved through styles) are kept.
+        const designOnlyFonts = new Set<string>();
+        const collect = (widget: any, design: boolean) => {
+            if (!widget) return;
+            const isDesign = design || widget.isDesignOnly === true;
+            const definition =
+                widget.localStyles && widget.localStyles.definition;
+            const main = definition && definition.MAIN && definition.MAIN.DEFAULT;
+            const font = main && main.text_font;
+            if (isDesign && font) {
+                designOnlyFonts.add(font);
+            }
+            (widget.children || []).forEach((child: any) =>
+                collect(child, isDesign)
+            );
+        };
+        for (const project of this.assets.projects || []) {
+            for (const page of project.pages) {
+                (page.components || []).forEach((component: any) =>
+                    collect(component, false)
+                );
+            }
+        }
+        return all.filter(
+            font =>
+                !font ||
+                font.alwaysBuild ||
+                !designOnlyFonts.has(font.name) ||
+                usage.fonts.has(font.name)
+        );
     }
 
     get bitmaps() {
-        return this.project._store.lvglIdentifiers.bitmaps;
+        const all = this.project._store.lvglIdentifiers.bitmaps;
+        const usage = this.runtimeAssetUsage;
+        if (!usage.hasDesignOnly) {
+            return all;
+        }
+        return all.filter(
+            bitmap =>
+                !bitmap || bitmap.alwaysBuild || usage.bitmaps.has(bitmap.name)
+        );
     }
 
     get isV9() {

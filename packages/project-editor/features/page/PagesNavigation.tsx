@@ -27,6 +27,7 @@ import {
 } from "eez-studio-ui/header-with-body";
 import { Toolbar } from "eez-studio-ui/toolbar";
 import { visitObjects } from "project-editor/core/search";
+import { makeUniqueLvglIdentifier } from "project-editor/lvgl/identifier-utils";
 import { CommentActionComponent } from "project-editor/flow/components/actions";
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -59,6 +60,9 @@ export const PageStructure = observer(
     class PageStructure extends React.Component implements IPanel {
         showLinesMenu = false;
 
+        /** Layer row being renamed inline (Figma-like: double click the name). */
+        editingItemId: string | undefined;
+
         onDocumentPointerDownCloseLinesMenu = (event: MouseEvent) => {
             const target = event.target as Element;
             if (!target.closest(".EezStudio_Miniselect")) {
@@ -74,6 +78,7 @@ export const PageStructure = observer(
 
             makeObservable(this, {
                 showLinesMenu: observable,
+                editingItemId: observable,
                 pageTabState: computed,
                 componentContainerDisplayItem: computed,
                 treeAdapter: computed,
@@ -317,6 +322,43 @@ export const PageStructure = observer(
             this.context.undoManager.setCombineCommands(false);
         });
 
+        onRenameItem = action((itemId: string) => {
+            this.editingItemId = itemId;
+        });
+
+        commitRename = (item: TreeObjectAdapter, value: string) => {
+            this.editingItemId = undefined;
+
+            const widget: any = item.object;
+            const name = (value || "").trim();
+
+            this.context.undoManager.setCombineCommands(true);
+            try {
+                this.context.updateObject(widget, { displayName: name });
+
+                // Code name follows the display name (sanitized + unique).
+                if (
+                    widget instanceof ProjectEditor.LVGLWidgetClass &&
+                    !(widget as any).isDesignOnly &&
+                    !(widget as any).hoistInBuild
+                ) {
+                    const page = ProjectEditor.getPage(widget);
+                    if (page) {
+                        const identifier = makeUniqueLvglIdentifier(
+                            page,
+                            name,
+                            widget
+                        );
+                        if (identifier !== widget.identifier) {
+                            this.context.updateObject(widget, { identifier });
+                        }
+                    }
+                }
+            } finally {
+                this.context.undoManager.setCombineCommands(false);
+            }
+        };
+
         renderItem = (itemId: string) => {
             if (!this.treeAdapter) {
                 return null;
@@ -327,6 +369,39 @@ export const PageStructure = observer(
             }
 
             const widget = item.object as Widget;
+
+            if (this.editingItemId === itemId) {
+                const lvglWidget: any = widget;
+                const initial =
+                    lvglWidget.displayName || lvglWidget.identifier || "";
+
+                return (
+                    <span className="EezStudio_WidgetTreeTrow">
+                        <input
+                            className="EezStudio_WidgetTreeRenameInput"
+                            autoFocus
+                            defaultValue={initial}
+                            onFocus={event => event.currentTarget.select()}
+                            onKeyDown={event => {
+                                if (event.key === "Enter") {
+                                    this.commitRename(
+                                        item,
+                                        event.currentTarget.value
+                                    );
+                                } else if (event.key === "Escape") {
+                                    this.editingItemId = undefined;
+                                }
+                                event.stopPropagation();
+                            }}
+                            onBlur={event =>
+                                this.commitRename(item, event.target.value)
+                            }
+                            onPointerDown={event => event.stopPropagation()}
+                            onClick={event => event.stopPropagation()}
+                        />
+                    </span>
+                );
+            }
 
             return (
                 <span
@@ -521,6 +596,7 @@ export const PageStructure = observer(
                             onFocus={this.onFocus}
                             tabIndex={0}
                             renderItem={this.renderItem}
+                            onRenameItem={this.onRenameItem}
                             hoverOutline
                         />
                     </Body>

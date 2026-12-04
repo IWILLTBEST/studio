@@ -3,6 +3,7 @@ import type { BuildResult } from "project-editor/store/features";
 import {
     EezObject,
     getProperty,
+    getParent,
     MessageType
 } from "project-editor/core/object";
 
@@ -97,6 +98,20 @@ import { ColorFormat } from "project-editor/features/style/color-format";
 export { DummyDataBuffer, DataBuffer } from "project-editor/build/data-buffer";
 
 export const PATH_SEPARATOR = "//";
+
+/**
+ * True when the object or any of its ancestors is a design-only reference
+ * frame. Bitmaps are registered lazily from widget references, so this is the
+ * only reliable place to keep editor-only images out of the build.
+ */
+function isInsideDesignOnly(object: any): boolean {
+    for (let current = object; current; current = getParent(current)) {
+        if (current.isDesignOnly === true) {
+            return true;
+        }
+    }
+    return false;
+}
 
 export class Assets {
     projects: Project[];
@@ -513,6 +528,59 @@ export class Assets {
         buildFlowData(this, dummyDataBuffer);
     }
 
+    /**
+     * Removes assets referenced exclusively by design-only reference frames.
+     *
+     * Runs right before image/font emission because bitmaps and fonts are
+     * registered lazily while walking widgets, so their final set is only known
+     * at that point.
+     */
+    pruneDesignOnlyAssets() {
+        const runtimeBitmaps = new Set<string>();
+        const designBitmaps = new Set<string>();
+        const runtimeFonts = new Set<string>();
+        const designFonts = new Set<string>();
+
+        const collectFonts = (widget: any, into: Set<string>) => {
+            const style = widget.localStyles && widget.localStyles.definition;
+            const main = style && style.MAIN && style.MAIN.DEFAULT;
+            const font = main && main.text_font;
+            if (font) {
+                into.add(font);
+            }
+        };
+
+        const walk = (widget: any, design: boolean) => {
+            if (!widget) return;
+            const isDesign = design || widget.isDesignOnly === true;
+            if (widget.image) {
+                (isDesign ? designBitmaps : runtimeBitmaps).add(widget.image);
+            }
+            collectFonts(widget, isDesign ? designFonts : runtimeFonts);
+            (widget.children || []).forEach((child: any) => walk(child, isDesign));
+        };
+
+        for (const project of this.projects) {
+            for (const page of project.pages) {
+                (page.components || []).forEach((component: any) =>
+                    walk(component, false)
+                );
+            }
+        }
+
+        this.bitmaps = this.bitmaps.filter(bitmap => {
+            if (!bitmap) return true;
+            if (bitmap.alwaysBuild) return true;
+            return !designBitmaps.has(bitmap.name) || runtimeBitmaps.has(bitmap.name);
+        });
+
+        this.fonts = this.fonts.filter(font => {
+            if (!font) return true;
+            if (font.alwaysBuild) return true;
+            return !designFonts.has(font.name) || runtimeFonts.has(font.name);
+        });
+    }
+
     get utf8Support() {
         return this.projectStore.projectTypeTraits.hasFlowSupport;
     }
@@ -788,6 +856,13 @@ export class Assets {
     }
 
     getBitmapIndex(object: any, propertyName: string) {
+        // Reference frames are editor-only; their images must not be exported.
+        // Bitmaps are registered lazily from widget references, so this is the
+        // only place where "design only" can be decided reliably.
+        if (isInsideDesignOnly(object)) {
+            return 0;
+        }
+
         let bitmapName: string | undefined = object[propertyName];
 
         const project = getProject(object);
@@ -1833,6 +1908,11 @@ export async function buildAssets(
                 result.LVGL_SCREENS_DECL_EXT =
                     await assets.lvglBuild.buildScreensDeclExt();
             }
+
+            // Drop bitmaps and fonts that only design-only reference frames
+            // use: those frames never reach the C, so exporting their assets
+            // would only inflate flash.
+            assets.pruneDesignOnlyAssets();
 
             if (
                 !sectionNames ||

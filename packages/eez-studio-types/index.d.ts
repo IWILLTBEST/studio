@@ -668,8 +668,7 @@ export interface IWasmFlowRuntime {
     _lvglCreateUserWidget(parentObj: number, index: number, x: number, y: number, w: number, h: number): number;
 
     _lvglScreenLoad(page_index: number, obj: number): void;
-    _lvglDeleteObject(obj: number): void;
-    _lvglDeleteObjectIndex(index: number): void;
+    _lvglDeleteObject(obj: number): void;    _lvglDeleteObjectIndex(index: number): void;
     _lvglDeletePageFlowState(index: number): void;
 
     _lvglObjGetStylePropColor(obj: number, part: number, state: number, prop: number): number;
@@ -732,6 +731,9 @@ export interface IWasmFlowRuntime {
     _lvglGroupRemoveObjectsForScreen(screenObj: number): void;
 
     _lvglObjInvalidate(obj: number);
+
+    /** Raw position (used by the editor camera to pan state frames). */
+    _lv_obj_set_pos(obj: number, x: number, y: number): void;
 
     _lvglDeleteScreenOnUnload(screenIndex: number);
 

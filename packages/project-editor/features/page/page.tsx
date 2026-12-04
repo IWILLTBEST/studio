@@ -76,6 +76,10 @@ import type { LVGLBuild } from "project-editor/lvgl/build";
 import { visitObjects } from "project-editor/core/search";
 import type { LVGLWidget } from "project-editor/lvgl/widgets";
 import { lvglBuildPageTimeline } from "project-editor/flow/timeline";
+import {
+    PrototypeInteraction,
+    PrototypeStateSet
+} from "project-editor/prototype/model";
 import type { ProjectEditorFeature } from "project-editor/store/features";
 import { PAGES_ICON } from "project-editor/ui-components/icons";
 import { ProjectContext } from "project-editor/project/context";
@@ -270,10 +274,35 @@ export class Page extends Flow {
 
     isUsedAsUserWidget: boolean;
 
+    // Design-only pages are visible/editable in Studio but excluded from the
+    // generated C code and from the runtime screen list. Used for reference
+    // layouts such as per-state previews.
+    isDesignOnly: boolean;
+
+    // Fixed editor workspace size (0 = derive from design-only widgets).
+    // A fixed size keeps the canvas stable while reference frames are dragged.
+    editorWorkspaceWidth: number;
+    editorWorkspaceHeight: number;
+
+    // Where page coordinates (0,0) land inside the editor workspace. Negative
+    // page coordinates are possible as long as origin > 0.
+    editorWorkspaceOriginX: number;
+    editorWorkspaceOriginY: number;
+    /** Editor-only canvas background (Figma page colour), e.g. "#1E1E1E". */
+    editorBackgroundColor: string;
+
+
+    // Declarative prototype model (Figma-like). The flow graph is generated
+    // from these, so the user edits interactions here instead of reading a
+    // generated wall of animX/animY components.
+    prototypeStateSets: PrototypeStateSet[];
+    prototypeInteractions: PrototypeInteraction[];
+
     dataContextOverrides: string;
 
     _lvglRuntime: LVGLPageRuntime | undefined;
     _lvglObj: number | undefined;
+
 
     createAtStart: boolean;
     deleteOnScreenUnload: boolean;
@@ -322,6 +351,14 @@ export class Page extends Flow {
             scaleToFit: observable,
             portrait: observable,
             isUsedAsUserWidget: observable,
+            isDesignOnly: observable,
+            editorWorkspaceWidth: observable,
+            editorWorkspaceHeight: observable,
+            editorWorkspaceOriginX: observable,
+            editorWorkspaceOriginY: observable,
+            editorBackgroundColor: observable,
+            prototypeStateSets: observable,
+            prototypeInteractions: observable,
             dataContextOverrides: observable,
             _lvglRuntime: observable,
             _lvglObj: observable,
@@ -466,6 +503,16 @@ export class Page extends Flow {
                 hideInPropertyGrid: true
             },
             {
+                name: "isDesignOnly",
+                displayName: "Design only",
+                type: PropertyType.Boolean,
+                propertyGridGroup: generalGroup,
+                checkboxStyleSwitch: true,
+                formText: `Design-only page: visible and editable in Studio, but not compiled into the generated C code and not created by the runtime. Use it for reference layouts (e.g. per-state previews).`,
+                disabled: (page: Page) =>
+                    isNotLVGLProject(page) || page.isUsedAsUserWidget
+            },
+            {
                 name: "closePageIfTouchedOutside",
                 type: PropertyType.Boolean,
                 propertyGridGroup: generalGroup,
@@ -495,11 +542,82 @@ export class Page extends Flow {
                     page.isUsedAsUserWidget ||
                     !ProjectEditor.getProject(page).settings.build
                         .screensLifetimeSupport
+            },
+            {
+                name: "editorWorkspaceWidth",
+                displayName: "Workspace width",
+                type: PropertyType.Number,
+                propertyGridGroup: generalGroup,
+                formText:
+                    "Editor canvas width. 0 = fit the page and any design-only reference frames.",
+                disabled: (page: Page) =>
+                    isNotLVGLProject(page) || page.isUsedAsUserWidget
+            },
+            {
+                name: "editorWorkspaceHeight",
+                displayName: "Workspace height",
+                type: PropertyType.Number,
+                propertyGridGroup: generalGroup,
+                formText:
+                    "Editor canvas height. 0 = fit the page and any design-only reference frames.",
+                disabled: (page: Page) =>
+                    isNotLVGLProject(page) || page.isUsedAsUserWidget
+            },
+            {
+                name: "editorWorkspaceOriginX",
+                displayName: "Workspace origin X",
+                type: PropertyType.Number,
+                propertyGridGroup: generalGroup,
+                formText:
+                    "Where page coordinate 0 lands horizontally inside the workspace.",
+                disabled: (page: Page) =>
+                    isNotLVGLProject(page) || page.isUsedAsUserWidget
+            },
+            {
+                name: "editorWorkspaceOriginY",
+                displayName: "Workspace origin Y",
+                type: PropertyType.Number,
+                propertyGridGroup: generalGroup,
+                formText:
+                    "Where page coordinate 0 lands vertically inside the workspace.",
+                disabled: (page: Page) =>
+                    isNotLVGLProject(page) || page.isUsedAsUserWidget
+            },
+            {
+                name: "editorBackgroundColor",
+                displayName: "Editor background",
+                type: PropertyType.String,
+                isOptional: true,
+                propertyGridGroup: generalGroup,
+                formText:
+                    "Canvas colour used by the editor only (the Figma page colour). Not used by the generated code.",
+                disabled: (page: Page) =>
+                    isNotLVGLProject(page) || page.isUsedAsUserWidget
+            },
+            {
+                name: "prototypeStateSets",
+                type: PropertyType.Array,
+                typeClass: PrototypeStateSet,
+                hideInPropertyGrid: true
+            },
+            {
+                name: "prototypeInteractions",
+                type: PropertyType.Array,
+                typeClass: PrototypeInteraction,
+                hideInPropertyGrid: true
             }
         ],
         defaultValue: {
             createAtStart: true,
-            deleteOnScreenUnload: false
+            deleteOnScreenUnload: false,
+            isDesignOnly: false,
+            editorWorkspaceWidth: 0,
+            editorWorkspaceHeight: 0,
+            editorWorkspaceOriginX: 100,
+            editorWorkspaceOriginY: 100,
+            editorBackgroundColor: "",
+            prototypeStateSets: [],
+            prototypeInteractions: []
         },
         icon: PAGES_ICON,
         label: (page: Page) => {
@@ -509,6 +627,13 @@ export class Page extends Flow {
             let label: React.ReactNode = getLabel(page);
             if (page.isRuntimeSelectedPage) {
                 label = <strong>{label}</strong>;
+            }
+            if (page.isDesignOnly) {
+                label = (
+                    <span style={{ opacity: 0.55 }} title="Design only — not compiled">
+                        {label}
+                    </span>
+                );
             }
             if (page.isRuntimePageWithoutFlowState) {
                 label = <span style={{ opacity: 0.5 }}>{label}</span>;
@@ -734,8 +859,12 @@ export class Page extends Flow {
                     page.usedIn.length == 1 &&
                     page.usedIn[0].toLowerCase() == "simulator";
 
+                // Design-only pages are reference layouts (e.g. several states
+                // laid out side by side), so they are free to exceed the
+                // display size.
                 if (
                     !isSimulatorPage &&
+                    !page.isDesignOnly &&
                     projectStore.project.settings.general.displayWidth !=
                     undefined &&
                     page.width !=
@@ -766,6 +895,7 @@ export class Page extends Flow {
 
                 if (
                     !isSimulatorPage &&
+                    !page.isDesignOnly &&
                     projectStore.project.settings.general.displayHeight !=
                     undefined &&
                     page.height !=
@@ -1189,8 +1319,10 @@ export class Page extends Flow {
             !ProjectEditor.getProject(this).projectTypeTraits.isLVGL
             ? undefined
             : (this.components.find(
-                component => component instanceof Widget
-            ) as LVGLWidget);
+                  component =>
+                      component instanceof Widget &&
+                      !(component as LVGLWidget).isDesignOnly
+              ) as LVGLWidget);
     }
 
     lvglCreate(
@@ -1311,12 +1443,102 @@ export class Page extends Flow {
         return groupWidgets;
     }
 
+    /**
+     * Editor workspace size: the display size expanded to cover design-only
+     * widgets parked outside the page, so reference frames are rendered.
+     */
+    /**
+     * Editor workspace: the framebuffer rectangle in which the page content is
+     * rendered, plus the origin shift applied to it.
+     *
+     * The page itself keeps its display size — that is what the runtime and the
+     * generated C use. The editor framebuffer grows to cover every reference
+     * frame in every direction, and `origin` shifts the content so frames at
+     * negative coordinates still land inside the buffer. That makes the editor
+     * canvas effectively unlimited: drag a frame anywhere and it stays visible.
+     */
+    /**
+     * True when the screen has state frames (design-only or hoisted wrappers).
+     */
+    get hasStateFrames() {
+        const screen = this.lvglScreenWidget;
+        if (!screen) {
+            return false;
+        }
+        return (screen.children || []).some(
+            (widget: any) => widget.isDesignOnly || widget.hoistInBuild
+        );
+    }
+
+    /**
+     * Editor framebuffer window, in page coordinates.
+     *
+     * Deterministic by design: the window always contains every state frame
+     * plus a margin, so content can never be pushed outside the raster (an
+     * earlier "follow the view centre" camera could drift away and blank the
+     * canvas). Panning and zooming are handled by the regular canvas transform.
+     */
+    get editorViewport() {
+        const MARGIN = 100;
+        const MAX_W = 2000;
+        const MAX_H = 1400;
+
+        const screen = this.lvglScreenWidget;
+        const frames = screen
+            ? (screen.children || []).filter(
+                  (widget: any) => widget.isDesignOnly || widget.hoistInBuild
+              )
+            : [];
+
+        if (!frames.length) {
+            return { left: 0, top: 0, width: this.width, height: this.height };
+        }
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const frame of frames) {
+            const x = frame.left || 0;
+            const y = frame.top || 0;
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x + (frame.width || 0));
+            maxY = Math.max(maxY, y + (frame.height || 0));
+        }
+
+        const left = Math.floor((minX - MARGIN) / 100) * 100;
+        const top = Math.floor((minY - MARGIN) / 100) * 100;
+
+        return {
+            left,
+            top,
+            width: Math.min(MAX_W, Math.ceil(maxX - left + MARGIN)),
+            height: Math.min(MAX_H, Math.ceil(maxY - top + MARGIN))
+        };
+    }
+
+    get editorWorkspaceSize() {
+        const viewport = this.editorViewport;
+        return {
+            width: Math.max(1, Math.ceil(viewport.width)),
+            height: Math.max(1, Math.ceil(viewport.height)),
+            origin: { x: -viewport.left, y: -viewport.top }
+        };
+    }
+
     get _lvglWidgets() {
         const widgets: LVGLWidget[] = [];
 
         function addWidgets(page: Page) {
             for (const widget of visitObjects(page.components)) {
                 if (widget instanceof ProjectEditor.LVGLWidgetClass) {
+                    // Design-only subtrees never reach generated code, so they
+                    // must not claim identifiers either. Hoisted wrappers are
+                    // flattened at build time, so they have no object either.
+                    if (widget.isDesignOnly || widget.hoistInBuild) {
+                        continue;
+                    }
                     widgets.push(widget);
                 }
             }

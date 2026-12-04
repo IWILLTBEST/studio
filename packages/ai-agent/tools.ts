@@ -237,6 +237,100 @@ export function readOutputSection(
     };
 }
 
+/**
+ * 从声明式原型模型（页面「交互」面板）重新生成 flow 组件与连线。
+ * 生成的组件带 generatedFromPrototype 标记，重复调用是幂等的。
+ */
+export async function generatePrototypeFlowForPage(
+    ctx: ToolContext,
+    screenName?: string
+) {
+    // 惰性 require：Page 会拖出循环依赖
+    const { applyPrototypeFlow } = require("project-editor/prototype/generate-flow");
+
+    const projectStore: any = ctx.projectStore;
+    const pages = projectStore.project.userPages;
+    const page = screenName
+        ? pages.find((p: any) => p.name === screenName)
+        : projectStore.navigationStore?.propertyGridObjects?.find(
+              (o: any) => o && o.prototypeInteractions !== undefined
+          ) ?? pages[0];
+
+    if (!page) {
+        throw new Error(
+            `没有找到页面 ${screenName ?? ""}，现有: ${pages.map((p: any) => p.name).join(", ")}`
+        );
+    }
+
+    runInAction(() => applyPrototypeFlow(projectStore, page));
+
+    const generated = page.components.filter(
+        (component: any) => component.generatedFromPrototype
+    );
+    return {
+        page: page.name,
+        components: generated.length,
+        connectionLines: page.connectionLines.length,
+        variables: projectStore.project.variables.globalVariables.map(
+            (variable: any) => variable.name
+        )
+    };
+}
+
+/**
+ * 平移/缩放页面编辑器视图（调试与自动化用）。
+ * translate 是"视图中心在页面坐标里的位置取负"（与编辑器语义一致）。
+ */
+export function setEditorView(
+    ctx: ToolContext,
+    screenName: string | undefined,
+    centerX: number,
+    centerY: number,
+    scale: number | undefined
+) {
+    const projectStore: any = ctx.projectStore;
+    const pages = projectStore.project.userPages;
+    const page = screenName
+        ? pages.find((p: any) => p.name === screenName)
+        : pages[0];
+    if (!page) {
+        throw new Error(`没有找到页面 ${screenName ?? ""}`);
+    }
+
+    const editor = projectStore.editorsStore.getEditorByObject(page);
+    if (!editor) {
+        throw new Error(`页面 ${page.name} 没有打开的编辑器（先 navigate）`);
+    }
+
+    const tabState: any = editor.state;
+    const transform = tabState.transform;
+    if (scale !== undefined && scale > 0) {
+        transform.scale = scale;
+    }
+    // pageToOffset(p) = p * scale + translate + clientRect / 2, so centering
+    // page point (cx, cy) needs translate = -center * scale.
+    transform.translate = {
+        x: -centerX * transform.scale,
+        y: -centerY * transform.scale
+    };
+
+    // The toolbar shows the global zoom when it is enabled; keep it in sync so
+    // the percentage matches what the canvas is doing.
+    if (projectStore.uiStateStore) {
+        projectStore.uiStateStore.flowZoom = transform.scale;
+    }
+
+    // Plain values only: mobx observables cannot cross IPC structured clone.
+    return {
+        page: page.name,
+        translate: {
+            x: transform.translate.x,
+            y: transform.translate.y
+        },
+        scale: transform.scale
+    };
+}
+
 /** 触发一次完整检查（Ctrl+K），等结束后返回 Output section 消息 */
 export async function runCheck(ctx: ToolContext) {
     const store: any = ctx.projectStore;
@@ -1071,6 +1165,211 @@ function allPages(project: any): any[] {
  * 列对象树。screen=页面名 → 该页面部件树；path=对象路径 → 该对象子树；
  * 都不给 → 页面总览（名称/尺寸/部件数）。
  */
+/**
+ * Read-only snapshot of the editor-side prototype/canvas state.
+ *
+ * Everything returned is a plain value: mobx observables cannot cross IPC.
+ */
+export function debugPage(ctx: ToolContext, screen?: string) {
+    const project: any = ctx.projectStore.project;
+    const pages = allPages(project);
+    const page = screen
+        ? pages.find((p: any) => p.name === screen)
+        : pages[0];
+    if (!page) {
+        throw new Error(`没有页面 ${screen ?? ""}`);
+    }
+
+    const viewport = page.hasStateFrames ? page.editorViewport : undefined;
+    const workspace = page.editorWorkspaceSize;
+
+    const editor: any = (ctx as any).projectStore.editorsStore.getEditorByObject(
+        page
+    );
+    const transform = editor?.state?.transform;
+    const selection = (editor?.state?.selectedObjects || []).map(
+        (selectedObject: any) => ({
+            id: selectedObject.id,
+            name:
+                selectedObject.object?.identifier ||
+                selectedObject.object?.name,
+            rect: selectedObject.rect
+                ? {
+                      left: selectedObject.rect.left,
+                      top: selectedObject.rect.top,
+                      width: selectedObject.rect.width,
+                      height: selectedObject.rect.height
+                  }
+                : null
+        })
+    );
+    const transformInfo = transform
+        ? {
+              scale: transform.scale,
+              translate: {
+                  x: transform.translate.x,
+                  y: transform.translate.y
+              },
+              clientRect: {
+                  left: transform.clientRect.left,
+                  top: transform.clientRect.top,
+                  width: transform.clientRect.width,
+                  height: transform.clientRect.height
+              }
+          }
+        : null;
+
+    const findWidget = (objID: string): any => {
+        let found: any;
+        const walk = (widget: any) => {
+            if (!widget || found) return;
+            if (widget.objID === objID) {
+                found = widget;
+                return;
+            }
+            (widget.children || []).forEach(walk);
+        };
+        (page.components || []).forEach(walk);
+        return found;
+    };
+
+    return {
+        page: page.name,
+        hasStateFrames: !!page.hasStateFrames,
+        width: page.width,
+        height: page.height,
+        transform: transformInfo,
+        selection,
+        isDesignOnly: !!(page as any).isDesignOnly,
+        workspace: {
+            width: workspace.width,
+            height: workspace.height
+        },
+        viewport: viewport
+            ? {
+                  left: viewport.left,
+                  top: viewport.top,
+                  width: viewport.width,
+                  height: viewport.height
+              }
+            : null,
+        stateSets: (page.prototypeStateSets || []).map((set: any) => ({
+            name: set.name,
+            states: (set.states || []).map((state: any) => ({
+                name: state.name,
+                objID: state.objID,
+                frameObjID: state.frameObjID,
+                frameFound: !!findWidget(state.frameObjID),
+                frameLeft: findWidget(state.frameObjID)?.left,
+                frameTop: findWidget(state.frameObjID)?.top
+            }))
+        })),
+        interactions: (page.prototypeInteractions || []).map((i: any) => ({
+            trigger: i.trigger,
+            action: i.action,
+            destination: i.destination,
+            destinationIsObjID: (page.prototypeStateSets || []).some(
+                (set: any) =>
+                    (set.states || []).some(
+                        (state: any) => state.objID === i.destination
+                    )
+            )
+        })),
+        runtime: (() => {
+            const runtime: any = (page as any)._lvglRuntime;
+            if (!runtime) {
+                return null;
+            }
+            const screen = page.lvglScreenWidget;
+            const container = document.querySelector(
+                ".EezStudio_FlowEditorCanvasContainer"
+            ) as HTMLElement | null;
+            return {
+                isMounted: !!runtime.isMounted,
+                wasError: !!runtime.wasError,
+                displayWidth: runtime.displayWidth,
+                displayHeight: runtime.displayHeight,
+                editorCanvasBg: container
+                    ? getComputedStyle(container).backgroundColor
+                    : null,
+                hasSetPos: typeof runtime.wasm?._lv_obj_set_pos === "function",
+                lastEditorViewKey: runtime.lastEditorViewKey ?? null,
+                rebuildCount: runtime.rebuildCount ?? null,
+                frames: (screen?.children || []).map((widget: any) => ({
+                    identifier: widget.identifier,
+                    hasObj: !!widget._lvglObj,
+                    left: widget.left,
+                    top: widget.top
+                }))
+            };
+        })(),
+        domGeometry: (() => {
+            const rect = (el: Element) => {
+                const r = el.getBoundingClientRect();
+                return {
+                    left: Math.round(r.left),
+                    top: Math.round(r.top),
+                    width: Math.round(r.width),
+                    height: Math.round(r.height)
+                };
+            };
+            const canvas = document.querySelector(
+                ".EezStudio_FlowEditorCanvasContainer canvas"
+            ) as HTMLCanvasElement | null;
+            const boxes = Array.from(
+                document.querySelectorAll(
+                    ".EezStudio_FlowEditorSelection_BoundingRect, .EezStudio_FlowEditorSelection_SelectedObject"
+                )
+            ) as HTMLElement[];
+            return {
+                canvas: canvas
+                    ? {
+                          ...rect(canvas),
+                          backingWidth: canvas.width,
+                          backingHeight: canvas.height
+                      }
+                    : null,
+                boxes: boxes.slice(0, 10).map(box => ({
+                    cls: box.className,
+                    ...rect(box)
+                }))
+            };
+        })(),
+        domLabels: (() => {
+            const labels = Array.from(
+                document.querySelectorAll(".EezStudio_StateFrameLabel")
+            ) as HTMLElement[];
+            return {
+                count: labels.length,
+                sample: labels.slice(0, 3).map(label => {
+                    const rect = label.getBoundingClientRect();
+                    const style = getComputedStyle(label);
+                    return {
+                        text: label.textContent,
+                        styleAttr: label.getAttribute("style"),
+                        parentClass: (label.parentElement as HTMLElement)
+                            ?.className,
+                        parentStyle: label.parentElement?.getAttribute(
+                            "style"
+                        ),
+                        rect: {
+                            left: Math.round(rect.left),
+                            top: Math.round(rect.top),
+                            width: Math.round(rect.width),
+                            height: Math.round(rect.height)
+                        },
+                        display: style.display,
+                        visibility: style.visibility,
+                        opacity: style.opacity,
+                        color: style.color,
+                        zIndex: style.zIndex
+                    };
+                })
+            };
+        })()
+    };
+}
+
 export function listObjects(ctx: ToolContext, screen?: string, path?: string) {
     const project: any = ctx.projectStore.project;
     if (screen) {
@@ -1823,4 +2122,318 @@ export async function screenshotObject(
     );
     fs.writeFileSync(file, Buffer.from(dataUrl.split(",")[1], "base64"));
     return { dataUrl, file, rect: { ...rect, padding: pad } };
+}
+
+/** Synthesize a double click on a state frame label (diagnostics only). */
+export async function simulateLabelDblclick(ctx: ToolContext, text?: string) {
+    const labels = Array.from(
+        document.querySelectorAll(".EezStudio_StateFrameLabel")
+    ) as HTMLElement[];
+    const label = text
+        ? labels.find(item => item.textContent?.trim() === text)
+        : labels[0];
+    if (!label) {
+        return { ok: false, labels: labels.map(item => item.textContent) };
+    }
+    const rect = label.getBoundingClientRect();
+    const options: MouseEventInit = {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+    };
+    for (const type of [
+        "pointerdown",
+        "mousedown",
+        "pointerup",
+        "mouseup",
+        "click",
+        "dblclick"
+    ]) {
+        label.dispatchEvent(new MouseEvent(type, options));
+    }
+    // Let React flush the state update before inspecting the DOM.
+    await new Promise(resolve => setTimeout(resolve, 150));
+
+    return {
+        ok: true,
+        clicked: label.textContent,
+        inputs: document.querySelectorAll(
+            ".EezStudio_StateFrameLabel_Input"
+        ).length
+    };
+}
+
+/** Synthesize a single click on a state frame label (diagnostics only). */
+export async function simulateLabelClick(ctx: ToolContext, text?: string) {
+    const labels = Array.from(
+        document.querySelectorAll(".EezStudio_StateFrameLabel")
+    ) as HTMLElement[];
+    const label = text
+        ? labels.find(item => item.textContent?.trim() === text)
+        : labels[0];
+    if (!label) {
+        return { ok: false, labels: labels.map(item => item.textContent) };
+    }
+    const rect = label.getBoundingClientRect();
+    const options: MouseEventInit = {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+    };
+    for (const type of [
+        "pointerdown",
+        "mousedown",
+        "pointerup",
+        "mouseup",
+        "click"
+    ]) {
+        label.dispatchEvent(new MouseEvent(type, options));
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 200));
+
+    const projectStore: any = (ctx as any).projectStore;
+    const pages = projectStore.project.userPages;
+    const page = pages.find((p: any) => p.name === "Screen01") || pages[0];
+    const editor: any = projectStore.editorsStore.getEditorByObject(page);
+    const state: any = editor?.state;
+
+    return {
+        ok: true,
+        clicked: label.textContent,
+        selected: (state?.selectedObjects || []).map(
+            (item: any) =>
+                item.object?.identifier || item.object?.name || item.id
+        ),
+        inputs: document.querySelectorAll(
+            ".EezStudio_StateFrameLabel_Input"
+        ).length,
+        scale: state?.transform?.scale
+    };
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Interaction trace: records real pointer events so manual testing can be
+// inspected from the bridge (no CDP needed).
+
+const TRACE_KEY = "__eezStudioInteractionTrace";
+
+function describeElement(el: Element | null | undefined): string | null {
+    if (!el) {
+        return null;
+    }
+    const cls = el.getAttribute("class") || (el as HTMLElement).className;
+    return typeof cls === "string" && cls ? cls : el.tagName;
+}
+
+export function traceStart(ctx: ToolContext) {
+    const w: any = window as any;
+    if (w[TRACE_KEY] && w[TRACE_KEY].installed) {
+        w[TRACE_KEY].entries.length = 0;
+        return { ok: true, restarted: true };
+    }
+
+    const trace: any = { installed: true, entries: [], listeners: [] };
+    w[TRACE_KEY] = trace;
+
+    const types = [
+        "pointerdown",
+        "pointerup",
+        "mousedown",
+        "mouseup",
+        "click",
+        "dblclick",
+        "wheel",
+        "keydown",
+        "focusin",
+        "focusout"
+    ];
+
+    for (const type of types) {
+        const handler = (event: any) => {
+            const target = event.target as Element;
+            const label = target?.closest?.(".EezStudio_StateFrameLabel");
+            const entry: any = {
+                t: Math.round(performance.now()),
+                type: event.type,
+                target: describeElement(target),
+                labelText: label ? label.textContent : null,
+                x: Math.round(event.clientX ?? 0),
+                y: Math.round(event.clientY ?? 0),
+                isTrusted: !!event.isTrusted,
+                key: event.key,
+                deltaY: event.deltaY
+            };
+
+            if (
+                event.type === "pointerdown" ||
+                event.type === "click" ||
+                event.type === "dblclick"
+            ) {
+                const under = document.elementFromPoint(
+                    event.clientX,
+                    event.clientY
+                );
+                entry.under = describeElement(under);
+                entry.underLabel = under?.closest?.(
+                    ".EezStudio_StateFrameLabel"
+                )?.textContent;
+                entry.inputs = document.querySelectorAll(
+                    ".EezStudio_StateFrameLabel_Input"
+                ).length;
+            }
+
+            trace.entries.push(entry);
+            if (trace.entries.length > 500) {
+                trace.entries.splice(0, 250);
+            }
+        };
+        document.addEventListener(type, handler, true);
+        trace.listeners.push([type, handler]);
+    }
+
+    return { ok: true, installed: true, types: types.length };
+}
+
+export function traceRead(ctx: ToolContext, clear?: boolean) {
+    const w: any = window as any;
+    const trace = w[TRACE_KEY];
+    if (!trace) {
+        return { ok: false, error: "trace not started" };
+    }
+
+    const projectStore: any = (ctx as any).projectStore;
+    const pages = projectStore.project.userPages;
+    const page = pages.find((p: any) => p.name === "Screen01") || pages[0];
+    const editor: any = projectStore.editorsStore.getEditorByObject(page);
+    const state: any = editor?.state;
+
+    const entries = trace.entries.slice();
+    if (clear) {
+        trace.entries.length = 0;
+    }
+
+    const w2: any = window as any;
+
+    return {
+        ok: true,
+        count: entries.length,
+        entries,
+        probes: {
+            labelMounts: w2.__labelMountCount || 0,
+            labelUnmounts: w2.__labelUnmountCount || 0,
+            labelDowns: w2.__labelDownCount || 0,
+            lastDown: w2.__labelLastDown || null
+        },
+        selection: (state?.selectedObjects || []).map(
+            (item: any) => item.object?.identifier || item.object?.name
+        ),
+        scale: state?.transform?.scale,
+        translate: state?.transform
+            ? {
+                  x: Math.round(state.transform.translate.x),
+                  y: Math.round(state.transform.translate.y)
+              }
+            : null
+    };
+}
+
+export function traceStop() {
+    const w: any = window as any;
+    const trace = w[TRACE_KEY];
+    if (!trace) {
+        return { ok: false };
+    }
+    for (const [type, handler] of trace.listeners) {
+        document.removeEventListener(type, handler, true);
+    }
+    delete w[TRACE_KEY];
+    return { ok: true };
+}
+
+/** List elements hit-tested at a client point, with their backgrounds. */
+export function domProbe(ctx: ToolContext, x: number, y: number) {
+    const elements = document.elementsFromPoint(x, y);
+    return elements.slice(0, 10).map((element: any) => {
+        const style = getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return {
+            tag: element.tagName,
+            cls: element.getAttribute("class") || "",
+            bg: style.backgroundColor,
+            bgImage: (style.backgroundImage || "").slice(0, 60),
+            rect: {
+                left: Math.round(rect.left),
+                top: Math.round(rect.top),
+                width: Math.round(rect.width),
+                height: Math.round(rect.height)
+            }
+        };
+    });
+}
+
+/** Dispatch a synthetic click at a client point (diagnostics only). */
+export async function simulateCanvasClick(ctx: ToolContext, x: number, y: number) {
+    const element = document.elementFromPoint(x, y) as HTMLElement | null;
+    if (!element) {
+        return { ok: false, error: "no element at point" };
+    }
+    const options: MouseEventInit = {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: x,
+        clientY: y
+    };
+    element.dispatchEvent(new MouseEvent("pointerdown", options));
+    element.dispatchEvent(new MouseEvent("mousedown", options));
+    element.dispatchEvent(new MouseEvent("pointerup", options));
+    element.dispatchEvent(new MouseEvent("mouseup", options));
+    element.dispatchEvent(new MouseEvent("click", options));
+
+    await new Promise(resolve => setTimeout(resolve, 250));
+
+    const projectStore: any = (ctx as any).projectStore;
+    const page = projectStore.project.userPages[1] || projectStore.project.userPages[0];
+    const editor: any = projectStore.editorsStore.getEditorByObject(page);
+    const state: any = editor?.state;
+    return {
+        ok: true,
+        element: element.tagName + "." + (element.getAttribute("class") || ""),
+        selected: (state?.selectedObjects || []).map(
+            (item: any) => item.object?.identifier || item.object?.displayName || item.object?.type
+        )
+    };
+}
+
+/** Diagnostic: which LVGL widget sits at a page point. */
+export function hitTestAt(ctx: ToolContext, pageName: string, x: number, y: number) {
+    const projectStore: any = ctx.projectStore;
+    const page = projectStore.project.userPages.find(
+        (p: any) => p.name === pageName
+    );
+    if (!page) {
+        throw new Error("no page " + pageName);
+    }
+    const { findWidgetAtPoint } = require("project-editor/lvgl/hit-test");
+    const widget = findWidgetAtPoint(page, x, y);
+    return widget
+        ? {
+              found: true,
+              type: widget.type,
+              identifier: widget.identifier || null,
+              displayName: widget.displayName || null,
+              left: widget.left,
+              top: widget.top,
+              width: widget.width,
+              height: widget.height,
+              abs: widget.absolutePositionPoint || null,
+              compW: widget.componentWidth,
+              compH: widget.componentHeight
+          }
+        : { found: false };
 }

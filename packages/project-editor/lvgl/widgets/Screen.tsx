@@ -79,7 +79,36 @@ export class LVGLScreenWidget extends LVGLWidget {
                 code.createScreen();
             }
         } else {
-            code.createScreen();
+            // A design-only "screen" is a reference frame. LVGL has exactly one
+            // active screen per display, so it is created as a plain container
+            // inside the real screen instead of calling lv_obj_create(NULL).
+            if (this.isDesignOnly) {
+                code.createObject("lv_obj_create");
+            } else {
+                code.createScreen();
+            }
+        }
+
+        if (!code.lvglBuild) {
+            // Editor only: reference frames (design-only widgets) are parked
+            // outside the screen bounds, so the screen must not clip them.
+            // Reference frames may be top-level siblings of the screen, so look
+            // at the whole page, not only this widget's subtree.
+            const hasDesignOnly = page.components.some((component: any) => {
+                if (component === this) {
+                    return false;
+                }
+                const check = (widget: any): boolean => {
+                    if (widget.isDesignOnly) {
+                        return true;
+                    }
+                    return (widget.children || []).some(check);
+                };
+                return check(component);
+            });
+            if (hasDesignOnly) {
+                code.callObjectFunction("lv_obj_add_flag", "LV_OBJ_FLAG_OVERFLOW_VISIBLE");
+            }
         }
 
         if (code.lvglBuild) {

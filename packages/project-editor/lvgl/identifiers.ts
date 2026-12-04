@@ -36,7 +36,11 @@ export class LVGLIdentifiers {
         const userWidgets = [];
 
         for (const project of this.store.openProjectsManager.projects) {
-            userPages.push(...project.userPages);
+            // Design-only pages are not part of the LVGL build/runtime screen
+            // list; they exist only in the editor as reference layouts.
+            userPages.push(
+                ...project.userPages.filter(page => !page.isDesignOnly)
+            );
             userWidgets.push(...project.userWidgets);
         }
 

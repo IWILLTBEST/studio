@@ -18,6 +18,7 @@ import {
     IEezObject,
     MessageType,
     getClassInfoLvglProperties,
+    getParent,
     IMessage
 } from "project-editor/core/object";
 
@@ -506,6 +507,14 @@ function flagEnabledInWidget(
 
 export class LVGLWidget extends Widget {
     identifier: string;
+    /**
+     * Editor-only display name (Figma-like layer name).
+     *
+     * Never used by the build: generated C keeps using `identifier`, so
+     * renaming a widget here does not change the code. Empty falls back to
+     * `identifier`.
+     */
+    displayName: string;
 
     leftUnit: "px" | "%";
     topUnit: "px" | "%";
@@ -540,6 +549,16 @@ export class LVGLWidget extends Widget {
     _lvglObj: number | undefined;
     _refreshRelativePosition: number = 0;
 
+    // Reference-only widget: visible and editable in Studio, excluded from the
+    // generated C code, from the objects table and from runtime creation.
+    isDesignOnly: boolean;
+
+    // Structural wrapper that disappears in the generated C: its children are
+    // emitted straight into the parent, with no lv_obj_create and no identifier.
+    // Used for the runtime state frame so the layer tree can present every
+    // state as a sibling of the same canvas while the C stays identical.
+    hoistInBuild: boolean;
+
     _xScroll: number = 0;
     _yScroll: number = 0;
     _xScroll2: number = 0;
@@ -565,19 +584,43 @@ export class LVGLWidget extends Widget {
         enabledInComponentPalette: (projectType: ProjectType) => projectType === ProjectType.LVGL,
 
         label: (widget: LVGLWidget) => {
-            let name = getComponentName(widget.type);
+            const type = getComponentName(widget.type);
+            const displayName = (widget.displayName || "").trim();
+            const identifier = widget.identifier;
 
-            if (widget.identifier) {
-                return `${name} [${widget.identifier}]`;
+            if (displayName) {
+                // Top level state frames also show the code name (the tree
+                // panel is narrow and nested identifiers are machine generated
+                // — showing them everywhere just truncates).
+                const page = ProjectEditor.getPage(widget);
+                const screen = page && page.lvglScreenWidget;
+                const isScreenChild = !!(screen && getParent(widget) === screen.children);
+
+                if (identifier && isScreenChild) {
+                    return `${displayName} · ${identifier}`;
+                }
+                return displayName;
             }
 
-            return name;
+            if (identifier) {
+                return `${type} [${identifier}]`;
+            }
+            return type;
         },
 
         properties: [
             {
+                name: "displayName",
+                displayName: "Display name",
+                type: PropertyType.String,
+                isOptional: true,
+                propertyGridGroup: generalGroup,
+                formText: `Shown in the layer tree and on the canvas. The generated code keeps using "Code name", so renaming here never changes the code.`,
+                disabled: object => object instanceof LVGLScreenWidget
+            },
+            {
                 name: "identifier",
-                displayName: "Name",
+                displayName: "Code name",
                 type: PropertyType.String,
                 isOptional: true,
                 propertyGridGroup: generalGroup,
@@ -691,6 +734,20 @@ export class LVGLWidget extends Widget {
                 hideInPropertyGrid: (widget: LVGLWidget) => 
                     widget instanceof LVGLScreenWidget || 
                     widget.left == widget.absolutePositionPoint.x && widget.top == widget.absolutePositionPoint.y
+            },
+            {
+                name: "hoistInBuild",
+                type: PropertyType.Boolean,
+                hideInPropertyGrid: true
+            },
+            {
+                name: "isDesignOnly",
+                displayName: "Design only",
+                type: PropertyType.Boolean,
+                propertyGridGroup: generalGroup,
+                checkboxStyleSwitch: true,
+                formText:
+                    "Reference layout only: shown in Studio, excluded from the generated C code and from runtime creation."
             },
             {
                 name: "children",
@@ -1148,6 +1205,7 @@ export class LVGLWidget extends Widget {
         },
 
         defaultValue: {
+            displayName: "",
             left: 0,
             top: 0,
             width: 100,
@@ -1260,6 +1318,7 @@ export class LVGLWidget extends Widget {
 
         makeObservable(this, {
             identifier: observable,
+            displayName: observable,
             leftUnit: observable,
             topUnit: observable,
             widthUnit: observable,
@@ -1284,6 +1343,8 @@ export class LVGLWidget extends Widget {
             group: observable,
             groupIndex: observable,
             _lvglObj: observable,
+            isDesignOnly: observable,
+            hoistInBuild: observable,
             _refreshRelativePosition: observable,
             _xScroll: observable,
             _yScroll: observable
@@ -1301,6 +1362,24 @@ export class LVGLWidget extends Widget {
 
     override get relativePosition() {
         this._refreshRelativePosition;
+
+        const page = ProjectEditor.getPage(this) as Page;
+        // State pages draw through a camera (position AND scale are applied to
+        // every frame), so the live LVGL position is a view-dependent screen
+        // coordinate. Selection boxes, alignment guides and dragging all work
+        // in page coordinates, so direct children of the screen must report
+        // their stored page position instead.
+        if (
+            page &&
+            page.hasStateFrames &&
+            (this.leftUnit === undefined || this.leftUnit == "px") &&
+            (this.topUnit === undefined || this.topUnit == "px")
+        ) {
+            const screen = page.lvglScreenWidget;
+            if (screen && getParent(this) === screen.children) {
+                return { left: this.left || 0, top: this.top || 0 };
+            }
+        }
 
         if (this._lvglObj) {
             const page = ProjectEditor.getPage(this) as Page;
@@ -1469,6 +1548,22 @@ export class LVGLWidget extends Widget {
     ////////////////////////////////////////////////////////////////////////////////
 
     override lvglCreate(runtime: LVGLPageRuntime, parentObj: number, customWidget?: ICustomWidgetCreateParams) {
+        // Design-only subtrees exist for the editor canvas only.
+        if (this.isDesignOnly && !runtime.isEditor) {
+            return 0;
+        }
+
+        // Hoisted wrappers do not exist in the generated C, so they must not
+        // exist at runtime either: create the children straight into parent_obj.
+        if (this.hoistInBuild && !runtime.isEditor) {
+            for (const child of this.children) {
+                if (!child.isDesignOnly) {
+                    child.lvglCreate(runtime, parentObj);
+                }
+            }
+            return parentObj;
+        }
+
         const code = runtime.toLVGLCode;
         code.startWidget(this, parentObj, customWidget);
         this.toLVGLCode(code);
@@ -1508,8 +1603,8 @@ export class LVGLWidget extends Widget {
         return obj;
     }
 
-    getLvglCreateRect() {
-        if (this instanceof LVGLScreenWidget) {
+    getLvglCreateRect(runtime?: LVGLPageRuntime) {
+        if (this instanceof LVGLScreenWidget && !this.isDesignOnly) {
             const page = ProjectEditor.getPage(this);
             return page.rect;
         }
@@ -1521,6 +1616,10 @@ export class LVGLWidget extends Widget {
         let width = this.widthUnit == "content" ? LV_SIZE_CONTENT : this.widthUnit == "%" ? LV_PCT(this.width) : this.width;
         let height = this.heightUnit == "content" ? LV_SIZE_CONTENT : this.heightUnit == "%" ? LV_PCT(this.height) : this.height;
 
+        // Camera pan/zoom for state pages is applied by
+        // LVGLPageEditorRuntime.applyEditorView: it sets both the position and
+        // the transform scale of every frame, so nothing is done here. The
+        // tree is created once with plain page coordinates.
         return { left, top, width, height };
     }
 
@@ -1529,6 +1628,10 @@ export class LVGLWidget extends Widget {
     ////////////////////////////////////////////////////////////////////////////////
 
     lvglBuild(build: LVGLBuild): void {
+        if (this.isDesignOnly) {
+            return;
+        }
+
         if (this.identifier) {
             build.line(`// ${this.identifier}`);
         }
@@ -1545,6 +1648,24 @@ export class LVGLWidget extends Widget {
             build.line("lv_obj_t *parent_obj = obj;");
 
             for (const widget of this.children) {
+                // Editor-only branches produce no C at all — not even an empty
+                // block, so the output stays identical to a build without them.
+                if (widget.isDesignOnly) {
+                    continue;
+                }
+                if (widget.hoistInBuild) {
+                    // Structural wrapper: emit its children in exactly the same
+                    // block shape the parent would have produced without it.
+                    for (const child of widget.children) {
+                        if (child.isDesignOnly) {
+                            continue;
+                        }
+                        build.blockStart("{");
+                        child.lvglBuild(build);
+                        build.blockEnd("}");
+                    }
+                    continue;
+                }
                 build.blockStart("{");
                 widget.lvglBuild(build);
                 build.blockEnd("}");
@@ -2008,6 +2129,12 @@ export class LVGLWidget extends Widget {
             }
             return true;
         });
+    }
+
+    override get isMoveable() {
+        // A hoisted wrapper is invisible in the generated C; letting the user
+        // drag it would move the editor content without changing the build.
+        return !this.hoistInBuild;
     }
 
     override render(flowContext: IFlowContext, width: number, height: number) {

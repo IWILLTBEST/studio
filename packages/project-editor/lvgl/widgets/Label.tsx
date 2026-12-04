@@ -35,6 +35,12 @@ export class LVGLLabelWidget extends LVGLWidget {
         componentPaletteGroupName: "!1Basic",
 
         label: (widget: LVGLLabelWidget) => {
+            // Figma-like display name wins; the code name stays in properties.
+            const displayName = (widget.displayName || "").trim();
+            if (displayName) {
+                return displayName;
+            }
+
             let name = getComponentName(widget.type);
 
             if (widget.identifier) {

@@ -1,6 +1,7 @@
 import fs from "fs"
 import {
     IReactionDisposer,
+    untracked,
     autorun,
     runInAction,
     makeObservable,
@@ -11,7 +12,7 @@ import {
 
 import type { Page } from "project-editor/features/page/page";
 import type { IWasmFlowRuntime } from "eez-studio-types";
-import { getColorRGB } from "eez-studio-shared/color";
+import { getColorRGB, rgbToHexString } from "eez-studio-shared/color";
 import { ProjectEditor } from "project-editor/project-editor-interface";
 import type { Bitmap } from "project-editor/features/bitmap/bitmap";
 import type { Font } from "project-editor/features/font/font";
@@ -56,6 +57,7 @@ import {
     LVGL_STYLE_PROP_CODES
 } from "project-editor/lvgl/lvgl-constants";
 import { getSelectorCode } from "project-editor/lvgl/style-helper";
+import { getEditorView } from "project-editor/lvgl/editor-view";
 import {
     BUILT_IN_FONTS,
     pad_bottom_property_info,
@@ -737,6 +739,25 @@ export class LVGLPageEditorRuntime extends LVGLPageRuntime {
     wasError: boolean = false;
     ctxPage: Page | undefined;
 
+    /**
+     * State pages render into a screen-sized framebuffer and draw the content
+     * through a camera (see lvgl/editor-view.ts). The size is supplied by the
+     * canvas element so backing store and display always match.
+     */
+    private statePageDisplayWidth: number | undefined;
+    private statePageDisplayHeight: number | undefined;
+    private lastEditorViewKey: string | undefined;
+    private pinnedClientSize: { width: number; height: number } | undefined;
+
+    /** Pin the camera anchor to the pane size at mount time. */
+    setPinnedClientSize(width: number, height: number) {
+        this.pinnedClientSize = { width, height };
+    }
+    /** True while the editor pane is being resized (skip repaints). */
+    private viewFrozen = false;
+    /** Diagnostics: how many times the tree was rebuilt. */
+    rebuildCount = 0;
+
     constructor(
         page: Page,
         public ctx: CanvasRenderingContext2D,
@@ -754,20 +775,209 @@ export class LVGLPageEditorRuntime extends LVGLPageRuntime {
         return true;
     }
 
+    /**
+     * Workspace size for the editor canvas.
+     *
+     * The page keeps its display size (that is what the runtime and the
+     * generated C use), but the editor framebuffer grows to cover design-only
+     * widgets parked outside the page bounds, so reference frames laid out next
+     * to the screen are actually rendered.
+     */
+    /**
+     * Editor framebuffer size.
+     *
+     * Must come from the same source as the canvas element size in
+     * lvgl/Page.tsx — a mismatch changes the putImageData row stride and the
+     * frame comes out as garbage (color noise at the bottom).
+     */
+    get workspace() {
+        return this.page.editorWorkspaceSize;
+    }
+
+    /**
+     * Display size for state pages. Supplied by lvgl/Page.tsx from the editor
+     * viewport so the framebuffer always equals the canvas backing store.
+     */
+    setDisplaySize(width: number, height: number) {
+        this.statePageDisplayWidth = Math.max(1, Math.round(width));
+        this.statePageDisplayHeight = Math.max(1, Math.round(height));
+    }
+
+    get isStatePage() {
+        return this.page.hasStateFrames;
+    }
+
     get displayWidth() {
-        let width = this.page.width;
-        if (typeof width != "number" || isNaN(width) || width < 1) {
-            width = 1;
+        if (this.isStatePage && this.statePageDisplayWidth) {
+            return this.statePageDisplayWidth;
         }
-        return width;
+        const size = this.workspace;
+        const width = size.width;
+        if (typeof width != "number" || isNaN(width) || width < 1) {
+            return 1;
+        }
+        return Math.ceil(width);
     }
 
     get displayHeight() {
-        let height = this.page.height;
-        if (typeof height != "number" || isNaN(height) || height < 1) {
-            height = 1;
+        if (this.isStatePage && this.statePageDisplayHeight) {
+            return this.statePageDisplayHeight;
         }
-        return height;
+        const size = this.workspace;
+        const height = size.height;
+        if (typeof height != "number" || isNaN(height) || height < 1) {
+            return 1;
+        }
+        return Math.ceil(height);
+    }
+
+    /**
+     * Paint the screen with the editor canvas colour instead of the device
+     * background colour.
+     *
+     * The framebuffer is screen sized now, so the screen background covers the
+     * whole editor pane. Using the device colour there would visually merge the
+     * artboards into one black surface; matching the editor background keeps
+     * them as separate cards, like Figma.
+     */
+    applyEditorScreenBackground(screenObj: number) {
+        if (!this.isStatePage || !screenObj) {
+            return;
+        }
+
+        // Prefer the colour stored from the Figma page (converter); fall back to
+        // the editor pane colour for hand-made projects.
+        const color =
+            ((this.page as any).editorBackgroundColor || "").trim() ||
+            getEditorCanvasBackgroundColor(this.ctx.canvas);
+        const selector = getSelectorCode(this.page, "MAIN", "DEFAULT");
+
+        this.wasm._lvglObjSetLocalStylePropColor(
+            screenObj,
+            this.getLvglStylePropCode(
+                LVGL_STYLE_PROP_CODES.LV_STYLE_BG_COLOR
+            ),
+            this.getColorNum(color),
+            selector
+        );
+
+        this.wasm._lvglObjSetLocalStylePropNum(
+            screenObj,
+            this.getLvglStylePropCode(LVGL_STYLE_PROP_CODES.LV_STYLE_BG_OPA),
+            255,
+            selector
+        );
+    }
+
+    /**
+     * Position/scale every direct child of the screen so the page content lands
+     * where the flow editor transform says it should.
+     *
+     * Uses LVGL `transform_scale` (a per-object layer transform that also
+     * scales children), so no object tree rebuild is needed while panning or
+     * zooming — only cheap style updates.
+     */
+    /** Freeze camera updates while the user drags a pane splitter. */
+    setViewFrozen(frozen: boolean) {
+        this.viewFrozen = frozen;
+    }
+
+    applyEditorView(force?: boolean) {
+        if (!this.isStatePage || !this.wasm) {
+            return;
+        }
+        if (this.viewFrozen && !force) {
+            return;
+        }
+
+        const view = getEditorView(
+            this.page,
+            this.flowContext,
+            undefined,
+            this.pinnedClientSize
+        );
+        if (!view) {
+            return;
+        }
+
+        const screen = this.page.lvglScreenWidget;
+        if (!screen) {
+            return;
+        }
+
+        // The key must include the children geometry: dragging a frame changes
+        // its left/top while the camera stays put, and those moves have to be
+        // pushed to LVGL too (rebuilds are skipped during a drag).
+        const keyParts = [
+            view.left.toFixed(2),
+            view.top.toFixed(2),
+            view.scale.toFixed(4)
+        ];
+        for (const widget of screen.children as any[]) {
+            keyParts.push(
+                `${widget.left || 0},${widget.top || 0},${widget.width || 0},${
+                    widget.height || 0
+                }`
+            );
+        }
+        const key = keyParts.join("|");
+        if (!force && key === this.lastEditorViewKey) {
+            return;
+        }
+        this.lastEditorViewKey = key;
+
+        const selector = getSelectorCode(this.page, "MAIN", "DEFAULT");
+        const scale = Math.round(view.scale * 256);
+        const propScaleX = this.getLvglStylePropCode(
+            LVGL_STYLE_PROP_CODES.LV_STYLE_TRANSFORM_SCALE_X
+        );
+        const propScaleY = this.getLvglStylePropCode(
+            LVGL_STYLE_PROP_CODES.LV_STYLE_TRANSFORM_SCALE_Y
+        );
+        const propPivotX = this.getLvglStylePropCode(
+            LVGL_STYLE_PROP_CODES.LV_STYLE_TRANSFORM_PIVOT_X
+        );
+        const propPivotY = this.getLvglStylePropCode(
+            LVGL_STYLE_PROP_CODES.LV_STYLE_TRANSFORM_PIVOT_Y
+        );
+
+        if (!propScaleX || !propScaleY) {
+            // LVGL 8.4 has no transform_scale: nothing to do, the canvas keeps
+            // its legacy behaviour.
+            return;
+        }
+
+        for (const widget of screen.children as any[]) {
+            const obj = widget._lvglObj;
+            if (!obj) {
+                continue;
+            }
+
+            const x = Math.round(
+                (((widget.left as number) || 0) - view.left) * view.scale
+            );
+            const y = Math.round(
+                (((widget.top as number) || 0) - view.top) * view.scale
+            );
+
+            this.wasm._lv_obj_set_pos(obj, x, y);
+            this.wasm._lvglObjSetLocalStylePropNum(obj, propScaleX, scale, selector);
+            this.wasm._lvglObjSetLocalStylePropNum(obj, propScaleY, scale, selector);
+            if (propPivotX) {
+                this.wasm._lvglObjSetLocalStylePropNum(obj, propPivotX, 0, selector);
+            }
+            if (propPivotY) {
+                this.wasm._lvglObjSetLocalStylePropNum(obj, propPivotY, 0, selector);
+            }
+        }
+
+        // Repaint the whole screen: moving objects only invalidates their old
+        // and new areas, which leaves stale pixels ("mosaic") at the edges
+        // while panning.
+        const screenObj = this.page._lvglObj;
+        if (screenObj) {
+            this.wasm._lvglObjInvalidate(screenObj);
+        }
     }
 
     mount() {
@@ -786,6 +996,7 @@ export class LVGLPageEditorRuntime extends LVGLPageRuntime {
                 runInAction(() => {
                     this.page._lvglRuntime = this;
                     this.page._lvglObj = undefined;
+
                 });
 
                 this.wasm._init(
@@ -811,12 +1022,30 @@ export class LVGLPageEditorRuntime extends LVGLPageRuntime {
 
                     this.project._store.lastRevision;
 
+                    this.rebuildCount++;
+
+                    // State pages position every frame through applyEditorView
+                    // (camera transform), so panning/zooming no longer rebuilds
+                    // the tree — only real document edits do.
+
                     if (this.wasError) {
                         setTimeout(() => {
                             this.unmount();
                             this.wasError = false;
                             this.mount();
                         });
+                        return;
+                    }
+
+                    // Dragging objects on a state page: the camera tick reads
+                    // widget positions every frame, so the frames follow the
+                    // pointer without rebuilding. A rebuild per pointer move
+                    // would drop dragging to ~14fps; the drag end (dxMouseDrag
+                    // becomes undefined) triggers one final rebuild.
+                    if (
+                        this.page.hasStateFrames &&
+                        this.flowContext.viewState.dxMouseDrag !== undefined
+                    ) {
                         return;
                     }
 
@@ -905,6 +1134,16 @@ export class LVGLPageEditorRuntime extends LVGLPageRuntime {
 
                         this.wasm._lvglScreenLoad(-1, pageObj);
 
+                        // Camera/background read widget observables that the
+                        // rebuild itself writes (_lvglObj); running them
+                        // untracked keeps the autorun from re-triggering
+                        // itself (mobx aborts after 100 runs, which used to
+                        // silently stop all further rebuilds).
+                        untracked(() => {
+                            this.applyEditorView(true);
+                            this.applyEditorScreenBackground(pageObj);
+                        });
+
                         runInAction(() => {
                             if (this.page._lvglObj != undefined) {
                                 this.wasm._lvglDeleteObject(this.page._lvglObj);
@@ -957,6 +1196,10 @@ export class LVGLPageEditorRuntime extends LVGLPageRuntime {
     }
 
     tick = () => {
+        // Camera first: panning/zooming only updates object positions and
+        // transform scales, it never rebuilds the tree.
+        this.applyEditorView();
+
         this.wasm._mainLoop();
 
         var buf_addr = this.wasm._getSyncedBuffer();
@@ -1213,7 +1456,9 @@ export class LVGLPageViewerRuntime extends LVGLPageRuntime {
         const pages: Page[] = [];
 
         function enumInProject(project: Project) {
-            pages.push(...project.userPages);
+            // Screen indices must match the generated C list, which excludes
+            // design-only pages.
+            pages.push(...project.userPages.filter(page => !page.isDesignOnly));
             for (const importDirective of project.settings.general.imports) {
                 if (importDirective.project) {
                     enumInProject(importDirective.project);
@@ -1987,4 +2232,36 @@ function setObjects(
             widget => (widget._lvglObj = objects[index++])
         );
     });
+}
+
+////////////////////////////////////////////////////////////////////////////////
+
+const DEFAULT_EDITOR_CANVAS_BG = "#1e1e1e";
+
+/**
+ * Background colour of the flow editor pane that hosts the LVGL canvas.
+ * Reading it from the DOM keeps light/dark themes in sync.
+ */
+function getEditorCanvasBackgroundColor(
+    canvas: HTMLCanvasElement | undefined | null
+): string {
+    let element: HTMLElement | null = canvas ?? null;
+    while (element) {
+        if (element.classList?.contains("EezStudio_FlowEditorCanvasContainer")) {
+            const color = window.getComputedStyle(element).backgroundColor;
+            if (
+                color &&
+                color !== "transparent" &&
+                color !== "rgba(0, 0, 0, 0)"
+            ) {
+                // ColourFormat/theme parsing expects hex; computed styles come
+                // back as "rgb(r, g, b)".
+                const rgb = getColorRGB(color);
+                return rgbToHexString(rgb.r, rgb.g, rgb.b);
+            }
+            break;
+        }
+        element = element.parentElement;
+    }
+    return DEFAULT_EDITOR_CANVAS_BG;
 }

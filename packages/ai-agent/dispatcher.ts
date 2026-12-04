@@ -14,12 +14,22 @@ import {
     createScreen,
     createWidget,
     debugControl,
+    debugPage,
+    domProbe,
+    hitTestAt,
+    traceRead,
+    traceStart,
+    traceStop,
+    simulateCanvasClick,
+    simulateLabelClick,
+    simulateLabelDblclick,
     debugStart,
     debugStatus,
     debugStop,
     deleteLvglStyle,
     deleteObjectByPath,
     getObject,
+    generatePrototypeFlowForPage,
     getSelection,
     gotoObject,
     listAssets,
@@ -36,6 +46,7 @@ import {
     reloadProject,
     runBuild,
     runCheck,
+    setEditorView,
     screenshotObject,
     screenshotWithRetry,
     selectProject,
@@ -138,6 +149,93 @@ export async function executeBridgeTool(tool: string, args: any): Promise<any> {
         case "check": {
             if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
             return await runCheck(ctx);
+        }
+
+        case "debug_page": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return debugPage(
+                ctx,
+                (args as any).screen ? String((args as any).screen) : undefined
+            );
+        }
+
+        case "trace_start": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return traceStart(ctx);
+        }
+
+        case "trace_read": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return traceRead(ctx, (args as any).clear === true);
+        }
+
+        case "trace_stop": {
+            return traceStop();
+        }
+
+        case "hit_test": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return hitTestAt(
+                ctx,
+                String((args as any).screen ?? "Screen01"),
+                Number((args as any).x ?? 0),
+                Number((args as any).y ?? 0)
+            );
+        }
+
+        case "dom_probe": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return domProbe(
+                ctx,
+                Number((args as any).x ?? 0),
+                Number((args as any).y ?? 0)
+            );
+        }
+
+        case "simulate_canvas_click": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return simulateCanvasClick(
+                ctx,
+                Number((args as any).x ?? 0),
+                Number((args as any).y ?? 0)
+            );
+        }
+
+        case "simulate_label_click": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return simulateLabelClick(
+                ctx,
+                (args as any).text ? String((args as any).text) : undefined
+            );
+        }
+
+        case "simulate_label_dblclick": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return simulateLabelDblclick(
+                ctx,
+                (args as any).text ? String((args as any).text) : undefined
+            );
+        }
+
+        case "generate_prototype_flow": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return await generatePrototypeFlowForPage(
+                ctx,
+                (args as any).screen ? String((args as any).screen) : undefined
+            );
+        }
+
+        case "set_editor_view": {
+            if (!ctx) throw new Error("EEZ Studio 里没有打开的工程");
+            return setEditorView(
+                ctx,
+                (args as any).screen ? String((args as any).screen) : undefined,
+                Number((args as any).centerX ?? 0),
+                Number((args as any).centerY ?? 0),
+                (args as any).scale !== undefined
+                    ? Number((args as any).scale)
+                    : undefined
+            );
         }
 
         case "build_project": {

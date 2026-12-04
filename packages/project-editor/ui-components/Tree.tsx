@@ -64,6 +64,7 @@ const TreeRow = observer(
         collapsable: boolean;
         onToggleCollapse: (event: any) => void;
         onEditItem?: (itemId: string) => void;
+        onRenameItem?: (itemId: string) => void;
         renderItem?: (itemId: string) => React.ReactNode;
         selectedRun?: { start: boolean; end: boolean };
         hoverOutline?: boolean;
@@ -180,13 +181,27 @@ const TreeRow = observer(
                 >
                     {triangle}
 
-                    {this.props.renderItem ? (
-                        this.props.renderItem(treeAdapter.getItemId(item))
-                    ) : (
-                        <span style={{ flex: 1 }}>
-                            {treeAdapter.itemToString(item)}
-                        </span>
-                    )}
+                    <span
+                        className="EezStudio_TreeRowLabel"
+                        style={{ flex: 1, minWidth: 0, overflow: "hidden" }}
+                        onDoubleClick={
+                            this.props.onRenameItem
+                                ? event => {
+                                      event.preventDefault();
+                                      event.stopPropagation();
+                                      this.props.onRenameItem!(
+                                          treeAdapter.getItemId(item)
+                                      );
+                                  }
+                                : undefined
+                        }
+                    >
+                        {this.props.renderItem ? (
+                            this.props.renderItem(treeAdapter.getItemId(item))
+                        ) : (
+                            <span>{treeAdapter.itemToString(item)}</span>
+                        )}
+                    </span>
 
                     {onEditItem && (
                         <Icon
@@ -211,6 +226,7 @@ interface TreeProps {
     tabIndex?: number;
     onFocus?: () => void;
     onEditItem?: (itemId: string) => void;
+    onRenameItem?: (itemId: string) => void;
     renderItem?: (itemId: string) => React.ReactNode;
     onFilesDrop?: (files: File[], filePaths: string[]) => void;
     hoverOutline?: boolean;
@@ -875,8 +891,14 @@ export const Tree = observer(
         };
 
         render() {
-            const { treeAdapter, tabIndex, onFocus, onEditItem, renderItem } =
-                this.props;
+            const {
+                treeAdapter,
+                tabIndex,
+                onFocus,
+                onEditItem,
+                onRenameItem,
+                renderItem
+            } = this.props;
 
             const className = classNames("EezStudio_Tree", {
                 "drag-source":
@@ -951,6 +973,7 @@ export const Tree = observer(
                                 }
                                 onToggleCollapse={this.onRowToggleCollapse}
                                 onEditItem={onEditItem}
+                                onRenameItem={onRenameItem}
                                 renderItem={renderItem}
                             />
                         ))}

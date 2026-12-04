@@ -3,6 +3,7 @@ import { computed, makeObservable } from "mobx";
 import { observer } from "mobx-react";
 
 import { ProjectContext } from "project-editor/project/context";
+import type { Page } from "project-editor/features/page/page";
 import { EezObject, getParent, IEezObject } from "project-editor/core/object";
 import {
     EezValueObject,
@@ -17,6 +18,7 @@ import { ProjectEditor } from "project-editor/project-editor-interface";
 import { Settings } from "../project";
 import { Icon } from "eez-studio-ui/icon";
 import { t } from "eez-studio-shared/i18n";
+import { PrototypePanel } from "project-editor/prototype/PrototypePanel";
 
 export const PropertiesPanel = observer(
     class PropertiesPanel extends React.Component {
@@ -131,6 +133,12 @@ export const PropertiesPanel = observer(
                 secondObject = objects[0].lvglScreenWidget;
             }
 
+            const isLVGLPage =
+                objects.length == 1 &&
+                objects[0] instanceof ProjectEditor.PageClass &&
+                this.context.projectTypeTraits.isLVGL &&
+                !objects[0].isUsedAsUserWidget;
+
             return (
                 <div className="EezStudio_PropertiesPanel">
                     <div className="EezStudio_PropertiesPanel_Header">
@@ -142,6 +150,9 @@ export const PropertiesPanel = observer(
                         ref={this.bodyRef}
                         onScroll={this.onScroll}
                     >
+                        {isLVGLPage && (
+                            <PrototypePanel page={objects[0] as Page} />
+                        )}
                         <PropertyGrid
                             objects={objects}
                             readOnly={!!this.context.runtime}

@@ -834,3 +834,167 @@
     padding-right: 8px;
 }
 
+
+////////////////////////////////////////////////////////////////////////////////
+// Prototype panel (Figma-like interactions)
+////////////////////////////////////////////////////////////////////////////////
+
+.EezStudio_PrototypePanel {
+    padding: 8px 12px 12px;
+    border-bottom: 1px solid @borderColor;
+
+    &_Header {
+        display: flex;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        color: var(--bs-secondary-color);
+        margin-bottom: 8px;
+    }
+
+    &_HeaderActions {
+        margin-left: auto;
+        display: flex;
+        gap: 6px;
+    }
+
+    &_Empty {
+        font-size: 11px;
+        color: var(--bs-secondary-color);
+        padding: 8px 0;
+    }
+
+    &_Card {
+        border: 1px solid @borderColor;
+        border-radius: 8px;
+        padding: 8px 10px 10px;
+        margin-bottom: 8px;
+        background: @backgroundColor;
+    }
+
+    &_CardHeader {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--bs-secondary-color);
+        margin-bottom: 6px;
+    }
+
+    &_Row {
+        display: flex;
+        align-items: center;
+        min-height: 26px;
+        gap: 8px;
+    }
+
+    &_RowLabel {
+        width: 78px;
+        flex: 0 0 78px;
+        font-size: 11px;
+        color: var(--bs-secondary-color);
+    }
+
+    &_RowValue {
+        flex: 1 1 auto;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+
+        .EezStudio_FigmaSelect {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .form-control {
+            flex: 1 1 auto;
+            min-width: 0;
+            height: 24px;
+            padding: 2px 6px;
+            font-size: 11px;
+        }
+    }
+
+    &_Unit {
+        font-size: 11px;
+        color: var(--bs-secondary-color);
+    }
+}
+
+.EezStudio_PrototypePanel_Generate {
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 5px 8px;
+    font-size: 11px;
+    border-radius: 6px;
+    border: 1px solid @borderColor;
+    background: var(--bs-primary);
+    color: #fff;
+    cursor: pointer;
+
+    &:hover {
+        filter: brightness(1.08);
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// 状态帧标签（Figma 画板名）
+
+.EezStudio_StateFrameLabels {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+}
+
+.EezStudio_StateFrameLabel {
+    position: absolute;
+    white-space: nowrap;
+    color: var(--bs-secondary-color);
+    font-weight: 400;
+    cursor: default;
+    user-select: none;
+    pointer-events: auto;
+    opacity: 0.85;
+
+    &:hover {
+        opacity: 1;
+    }
+
+    &--selected {
+        color: #0d99ff;
+        opacity: 1;
+    }
+}
+
+.EezStudio_StateFrameLabel_Input {
+    font: inherit;
+    color: #1e1e1e;
+    background: #ffffff;
+    border: 1px solid #0d99ff;
+    border-radius: 2px;
+    outline: none;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+
+////////////////////////////////////////////////////////////////////////////////
+// 部件结构：双击名称就地改名（Figma 风格白底输入框）
+
+.EezStudio_WidgetTreeRenameInput {
+    flex: 1;
+    min-width: 0;
+    height: 18px;
+    margin: 1px 0;
+    padding: 0 4px;
+    font: inherit;
+    font-size: 12px;
+    color: #1e1e1e;
+    background: #ffffff;
+    border: 1px solid #0d99ff;
+    border-radius: 2px;
+    outline: none;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}

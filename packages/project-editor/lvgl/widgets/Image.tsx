@@ -51,6 +51,11 @@ export class LVGLImageWidget extends LVGLWidget {
         componentPaletteGroupName: "!1Basic",
 
         label: (widget: LVGLImageWidget) => {
+            const displayName = (widget.displayName || "").trim();
+            if (displayName) {
+                return displayName;
+            }
+
             let name = getComponentName(widget.type);
 
             if (widget.identifier) {

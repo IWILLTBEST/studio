@@ -355,7 +355,7 @@ export class SimulatorLVGLCode implements LVGLCode {
                 this.customWidget.height
             );
         } else {
-            const rect = this.widget.getLvglCreateRect();
+            const rect = this.widget.getLvglCreateRect(this.runtime);
 
             this.obj = this.runtime.wasm._lvglCreateScreen(
                 this.parentObj,
@@ -371,7 +371,7 @@ export class SimulatorLVGLCode implements LVGLCode {
     createObject(createObjectFunction: string, ...args: any[]) {
         this.createObjectWithoutPosAndSize(createObjectFunction, ...args);
 
-        const rect = this.widget.getLvglCreateRect();
+        const rect = this.widget.getLvglCreateRect(this.runtime);
         this.callObjectFunction("lv_obj_set_pos", rect.left, rect.top);
         this.callObjectFunction("lv_obj_set_size", rect.width, rect.height);
     }
