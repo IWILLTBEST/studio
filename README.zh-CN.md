@@ -20,6 +20,14 @@
 
 相关示例工程：[eez-open/eez-project-examples#4](https://github.com/eez-open/eez-project-examples/pull/4)（已合并）与 [#5](https://github.com/eez-open/eez-project-examples/pull/5)（在审）——示例照官方 LVGL 文档复刻。
 
+### 更多界面语言（v0.34.0）
+
+在英文、简体中文之外新增法语、俄语、西班牙语、阿拉伯语（设置 → 本地化 → 语言），每种语言都有覆盖全部界面字符串的词典；选阿拉伯语时编辑器切换为从右到左布局。移植自上游 PR [eez-open/studio#1100](https://github.com/eez-open/studio/pull/1100)。
+
+### LVGL 9.6 模拟器事件修复（v0.34.0）
+
+修复 LVGL 9.6 工程 Run 模拟器里的事件分发（[#1](https://github.com/IWILLTBEST/studio/issues/1)）：Slider、Arc、Dropdown、Roller、Spinbox、Textarea 等部件的可赋值属性在拖动后跳回变量默认值。只影响模拟器，导出的固件代码不受影响。
+
 ### 类 Figma 界面重构（v0.33.0）
 
 对编辑器外壳与控件的整体翻新，手感向 Figma 看齐——对象模型与工程格式零改动：
@@ -48,7 +56,7 @@
 
 ## 构建
 
-每个集成版本的安装包都在 [Releases](https://github.com/IWILLTBEST/studio/releases) 页（最新：[v0.33.0](https://github.com/IWILLTBEST/studio/releases/tag/v0.33.0)——类 Figma 界面 + LVGL 9.6.0）。
+每个集成版本的安装包都在 [Releases](https://github.com/IWILLTBEST/studio/releases) 页（最新：[v0.34.0](https://github.com/IWILLTBEST/studio/releases/tag/v0.34.0)——更多界面语言 + LVGL 9.6 模拟器事件修复）。
 
 从源码构建，与上游相同：
 

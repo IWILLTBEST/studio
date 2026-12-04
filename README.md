@@ -20,6 +20,14 @@ A personal build of [EEZ Studio](https://github.com/eez-open/studio) that integr
 
 Related example projects: [eez-open/eez-project-examples#4](https://github.com/eez-open/eez-project-examples/pull/4) (merged) and [#5](https://github.com/eez-open/eez-project-examples/pull/5) (open) — the examples replicate the official LVGL documentation examples.
 
+### More UI languages (v0.34.0)
+
+French, Russian, Spanish and Arabic join English and 简体中文 under Settings → Localization → Language, each with a dictionary covering every UI string. Arabic switches the editor to right-to-left layout. Ported from the upstream pull request [eez-open/studio#1100](https://github.com/eez-open/studio/pull/1100).
+
+### LVGL 9.6 simulator event fix (v0.34.0)
+
+Fixes event dispatch in the LVGL 9.6 Run simulator ([#1](https://github.com/IWILLTBEST/studio/issues/1)): widgets with an assignable value (Slider, Arc, Dropdown, Roller, Spinbox, Textarea…) snapped back to the variable's default value on the next tick. Simulator only — exported firmware code is not affected.
+
 ### Figma-style UI redesign (v0.33.0)
 
 A full pass over the editor shell and controls to feel like Figma — the object
@@ -51,7 +59,7 @@ Start it like the official app; the bridge starts automatically with the main wi
 
 ## Build
 
-Installers for every integrated release are on the [Releases](https://github.com/IWILLTBEST/studio/releases) page (latest: [v0.33.0](https://github.com/IWILLTBEST/studio/releases/tag/v0.33.0) — Figma-style UI + LVGL 9.6.0).
+Installers for every integrated release are on the [Releases](https://github.com/IWILLTBEST/studio/releases) page (latest: [v0.34.0](https://github.com/IWILLTBEST/studio/releases/tag/v0.34.0) — more UI languages + LVGL 9.6 simulator event fix).
 
 From source, same as upstream:
 
