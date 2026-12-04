@@ -45,6 +45,7 @@ import type { PageTabState } from "project-editor/features/page/PageEditor";
 import {
     getLvglBitmapPtr,
     getLvglEvents,
+    getLvglSimulatorEventCode,
     getLvglStylePropCode,
     getLvglWasmFlowRuntimeConstructor
 } from "project-editor/lvgl/lvgl-versions";
@@ -1635,7 +1636,10 @@ export class LVGLPageViewerRuntime extends LVGLPageRuntime {
         eventName: string,
         callback: (event: number) => void
     ) {
-        const eventCode = getLvglEvents(this.project)[eventName].code;
+        const eventCode = getLvglSimulatorEventCode(
+            this.project,
+            getLvglEvents(this.project)[eventName].code
+        );
 
         if (!this.eventHandlers.find(eventHandler => eventHandler.obj == obj)) {
             this.wasm._lvglAddEventHandler(obj);

@@ -576,6 +576,40 @@ export function getLvglEvents(object: IEezObject) {
     return getVersionProperty(object, "LVGL_EVENTS");
 }
 
+// The events table keeps release numbering because the C export targets it.
+// An editor wasm compiled from a different LVGL source emits other codes, so
+// for those versions translate the table code into what the simulator wasm
+// actually sends. A code outside every range has no equivalent in that wasm
+// and never matches (-1).
+const LVGL_SIMULATOR_EVENT_CODE_RANGES: {
+    [lvglVersion: string]: { from: number; to: number; delta: number }[];
+} = {
+    // built from a 2026-05 master snapshot, before LV_EVENT_GESTURE_UP/DOWN/
+    // LEFT/RIGHT (release codes 17-20) and LV_EVENT_CHECKED/UNCHECKED (45-46)
+    "9.6.0": [
+        { from: 1, to: 16, delta: 0 },
+        { from: 21, to: 44, delta: -4 },
+        { from: 47, to: 79, delta: -6 }
+    ]
+};
+
+export function getLvglSimulatorEventCode(
+    object: IEezObject,
+    eventCode: number
+) {
+    const ranges =
+        LVGL_SIMULATOR_EVENT_CODE_RANGES[
+            ProjectEditor.getProject(object).settings.general.lvglVersion
+        ];
+    if (!ranges) {
+        return eventCode;
+    }
+    const range = ranges.find(
+        range => eventCode >= range.from && eventCode <= range.to
+    );
+    return range ? eventCode + range.delta : -1;
+}
+
 export function getLvglParts(object: IEezObject) {
     return getVersionProperty(object, "LVGL_PARTS");
 }
